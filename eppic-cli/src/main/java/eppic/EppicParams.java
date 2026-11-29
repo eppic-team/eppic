@@ -160,9 +160,6 @@ public class EppicParams {
 	private static final File     DEF_BLASTP_BIN = new File("/usr/bin/blastp"); // from blast+ package
 	private static final File     DEF_MMSEQS_BIN = new File("/usr/bin/mmseqs2");
 
-	// default aligner programs execs: blank files, so that we can control that one and only one is set (see checkConfigFileInput)
-	private static final File	  DEF_CLUSTALO_BIN = new File("");
-	
 	// default pymol exec
 	private static final File	  DEF_PYMOL_EXE = new File("/usr/bin/pymol");
 
@@ -194,9 +191,6 @@ public class EppicParams {
 	private static final boolean  DEF_ALLOW_CHIMERAS = false;
 	
 	private static final boolean  DEF_USE_PDB_CODE_FROM_FILE = false;
-
-	// default cache dirs
-	private static final String   DEF_ALN_CACHE_DIR = null;
 	
 	// default use uniparc
 	private static final boolean  DEF_USE_UNIPARC = true;
@@ -316,7 +310,6 @@ public class EppicParams {
 
 	private File     mmseqsBin;
 
-	private File	 clustaloBin;
 	
 	private File	 pymolExe;
 	private File	 graphvizExe;
@@ -339,7 +332,6 @@ public class EppicParams {
 	
 	private boolean  usePdbCodeFromFile;
 			
-	private String   alnCacheDir;
 	
 	private boolean  useUniparc;
 	
@@ -424,11 +416,6 @@ public class EppicParams {
 			}
 			if (!mmseqsBin.exists()) {
 				throw new EppicException(null,"The MMSEQS_BIN path given in config file does not exist: "+mmseqsBin,true);
-			}
-			
-			// alignment programs: we allow one and only one to be set
-			if (!clustaloBin.exists()) {
-				throw new EppicException(null,"CLUSTALO_BIN must be set to a valid value in config file.",true);
 			}
 			
 		}
@@ -815,9 +802,6 @@ public class EppicParams {
 
 			mmseqsBin       = new File(p.getProperty("MMSEQS_BIN", DEF_MMSEQS_BIN.toString()));
 
-			// for alignment programs we either read them or set them to null
-			clustaloBin		= new File(p.getProperty("CLUSTALO_BIN", DEF_CLUSTALO_BIN.toString()));
-			
 			pymolExe		= new File(p.getProperty("PYMOL_EXE", DEF_PYMOL_EXE.toString()));
 			
 			graphvizExe		= new File(p.getProperty("GRAPHVIZ_EXE", DEF_GRAPHVIZ_EXE.toString()));
@@ -844,7 +828,6 @@ public class EppicParams {
 			
 			usePdbCodeFromFile = Boolean.parseBoolean(p.getProperty("USE_PDB_CODE_FROM_FILE", Boolean.valueOf(DEF_USE_PDB_CODE_FROM_FILE).toString()));
 			
-			alnCacheDir		 = p.getProperty("ALN_CACHE_DIR", DEF_ALN_CACHE_DIR);
 			
 			useUniparc       = Boolean.parseBoolean(p.getProperty("USE_UNIPARC", Boolean.valueOf(DEF_USE_UNIPARC).toString()));
 			
@@ -888,10 +871,6 @@ public class EppicParams {
 		return mmseqsBin;
 	}
 
-	public File getClustaloBin() {
-		return clustaloBin;
-	}
-
 	public File getPymolExe() {
 		return pymolExe;
 	}
@@ -922,10 +901,6 @@ public class EppicParams {
 	
 	public boolean isUsePdbCodeFromFile() {
 		return usePdbCodeFromFile;
-	}
-
-	public String getAlnCacheDir() {
-		return alnCacheDir;
 	}
 
 	public String getBlastDbDir() {

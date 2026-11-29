@@ -365,8 +365,7 @@ public class ChainEvolContextList implements Serializable {
 	
 	public void align(EppicParams params) throws EppicException {
 		
-		String alignProgram = "clustalo"; 
-		params.getProgressLog().println("Aligning protein sequences with "+ alignProgram);
+		params.getProgressLog().println("Aligning protein sequences to query");
 		params.getProgressLog().print("chains: ");
 		for (ChainEvolContext chainEvCont:cecs.values()) {
 			if (!chainEvCont.hasQueryMatch()) {
@@ -376,12 +375,10 @@ public class ChainEvolContextList implements Serializable {
 			
 			params.getProgressLog().print(chainEvCont.getRepresentativeChainCode()+" ");
 			try {
-				chainEvCont.align(params);
+				chainEvCont.align();
 			} catch (IOException e) {
-				throw new EppicException(e, "Problems while running "+alignProgram+" to align protein sequences: "+e.getMessage(),true);
-			} catch (InterruptedException e) {
-				throw new EppicException(e, "Thread interrupted while running "+alignProgram+" to align protein sequences: "+e.getMessage(),true);
-			} 
+				throw new EppicException(e, "Problems while aligning protein sequences: "+e.getMessage(),true);
+			}
 
 		}
 		params.getProgressLog().println();

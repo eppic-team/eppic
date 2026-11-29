@@ -18,6 +18,12 @@
 			<artifactId>biojava-structure</artifactId>
 			<version>${biojava.version}</version>
 		</dependency>
+
+		<dependency>
+			<groupId>org.biojava</groupId>
+			<artifactId>biojava-alignment</artifactId>
+			<version>${biojava.version}</version>
+		</dependency>
 		
 		<dependency>
 			<groupId>org.apache.commons</groupId>

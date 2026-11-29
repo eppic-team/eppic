@@ -621,31 +621,8 @@ public class ChainEvolContext implements Serializable {
 				
 	}
 
-	public void align(EppicParams params) throws IOException, InterruptedException { 
-		File clustaloBin = params.getClustaloBin();
-		int nThreads = params.getNumThreads();
-		
-		// 3) alignment of the protein sequences
-		File alnCacheFile = null;
-		// beware we only try to use cache file if we are in default mode: uniparc=true, filter by domain=false
-		// and only for UniProt references: cache files are named after the query id
-		if (params.getAlnCacheDir()!=null && queryIsUniProt && params.isUseUniparc() && !params.isFilterByDomain()) {
-
-			Interval interv = pdbToUniProtMapper.getHomologsSearchInterval(params.getHomologsSearchMode());
-			String intervStr = "."+interv.beg+"-"+interv.end;
-			
-			// a cache file will look like  Q9UKX7.i60.c85.m60.1-109.aln (that corresponds to 3tj3C) 
-			//                              P52294.i60.c85.m60.aln       (that corresponds to 3tj3A)
-			// i=identity threshold used, c=query coverage, m=max num seqs, optional two last numbers are the subinterval
-			alnCacheFile = new File(params.getAlnCacheDir(),getQuery().getUniId()+
-					".i"+String.format("%2.0f", idCutoff*100.0)+
-					".c"+String.format("%2.0f", queryCov*100.0)+
-					".m"+params.getMaxNumSeqs()+
-					intervStr+
-					".aln"); 
-		}
-		
-		homologs.computeAlignment(clustaloBin, nThreads, alnCacheFile);
+	public void align() throws IOException {
+		homologs.computeAlignment();
 	}
 	
 	public MultipleSequenceAlignment getAlignment() {

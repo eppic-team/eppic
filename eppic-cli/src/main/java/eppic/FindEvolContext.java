@@ -85,7 +85,7 @@ public class FindEvolContext {
 				params.checkConfigFileInput();
 			} else {
 				LOGGER.error("No config file could be read at "+userConfigFile+
-						". Please set one in order to be able to read blast directories and blast/t_coffee/clustalo binaries.");
+						". Please set one in order to be able to read blast directories and blast/mmseqs binaries.");
 				System.exit(1);
 			}
 		} catch (IOException e) {

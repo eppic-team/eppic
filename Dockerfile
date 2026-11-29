@@ -19,13 +19,13 @@ RUN --mount=type=cache,target=/root/.m2 mvn -f $HOME/pom.xml clean package -Dski
 #
 FROM eclipse-temurin:21-jre-jammy
 
-# OTHER DEPENDENCIES: pymol. graphviz, clustalo, mmseqs2, blast
+# OTHER DEPENDENCIES: pymol. graphviz, mmseqs2, blast
 # Latest pymol in Ubuntu 22.04 and 24.04 is 2.5.x
 # i.e. for pymol 2.x to be installed this requires a minimum of Ubuntu 22.04
 RUN apt-get update && apt-get install -qqy pymol
 # PIL is used from PyMOL's python to write the thumbnails as palette pngs (see PymolRunner)
 RUN apt-get -yqq install python3-pil
-RUN apt-get -yqq install ncbi-blast+ clustalo graphviz
+RUN apt-get -yqq install ncbi-blast+ graphviz
 ENV mmsdir=/opt/mmseqs2
 RUN mkdir -p $mmsdir
 # Download the AVX2 binary provided by mmseqs2 developers. More info at https://github.com/soedinglab/MMseqs2
