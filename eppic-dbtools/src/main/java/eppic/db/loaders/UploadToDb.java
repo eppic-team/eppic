@@ -9,6 +9,7 @@ import eppic.db.mongoutils.ConfigurableMapper;
 import eppic.db.mongoutils.DbPropertiesReader;
 import eppic.db.mongoutils.MongoUtils;
 import eppic.model.db.AssemblyDB;
+import eppic.model.db.InterfaceContactsDB;
 import eppic.model.db.InterfaceResidueFeaturesDB;
 import eppic.model.db.PdbInfoDB;
 import gnu.getopt.Getopt;
@@ -41,6 +42,8 @@ public class UploadToDb {
 	public static final String SERIALIZED_FILE_SUFFIX = ".json.zip";
 	private static final String PDBINFO_SER_FILE_SUFFIX = ".pdbinfo.json";
 	private static final String INTERFRESFEAT_SER_FILE_SUFFIX = ".interf_features.json";
+	// optional: files written before the contacts were stored don't have it
+	private static final String INTERFCONTACTS_SER_FILE_SUFFIX = ".interf_contacts.json";
 
 	private static boolean full = false;
 
@@ -166,9 +169,11 @@ public class UploadToDb {
 			MongoUtils.dropCollection(mongoDb, PdbInfoDB.class);
 			MongoUtils.dropCollection(mongoDb, AssemblyDB.class);
 			MongoUtils.dropCollection(mongoDb, InterfaceResidueFeaturesDB.class);
+			MongoUtils.dropCollection(mongoDb, InterfaceContactsDB.class);
 			MongoUtils.createIndices(mongoDb, PdbInfoDB.class);
 			MongoUtils.createIndices(mongoDb, AssemblyDB.class);
 			MongoUtils.createIndices(mongoDb, InterfaceResidueFeaturesDB.class);
+			MongoUtils.createIndices(mongoDb, InterfaceContactsDB.class);
 		}
 
 		ExecutorService executorService = Executors.newFixedThreadPool(numWorkers);
@@ -232,6 +237,7 @@ public class UploadToDb {
 	public static EntryData readSerializedFile(File serializedFile) {
 		PdbInfoDB pdbScoreItem = null;
 		List<InterfaceResidueFeaturesDB> interfResFeatures = null;
+		List<InterfaceContactsDB> interfContacts = null;
 		try (ZipFile zipFile = new ZipFile(serializedFile)) {
 			Enumeration<? extends ZipEntry> entries = zipFile.entries();
 
@@ -243,6 +249,9 @@ public class UploadToDb {
 				if (entry.getName().endsWith(INTERFRESFEAT_SER_FILE_SUFFIX)) {
 					interfResFeatures = ConfigurableMapper.getMapper().readValue(zipFile.getInputStream(entry), new TypeReference<>(){} );
 				}
+				if (entry.getName().endsWith(INTERFCONTACTS_SER_FILE_SUFFIX)) {
+					interfContacts = ConfigurableMapper.getMapper().readValue(zipFile.getInputStream(entry), new TypeReference<>(){} );
+				}
 			}
 
 			if (pdbScoreItem == null || interfResFeatures == null) {
@@ -253,7 +262,7 @@ public class UploadToDb {
             logger.error("Problem reading serialized file, skipping entry {}. Error: {}", serializedFile, e.getMessage());
 			return null;
 		}
-		return new EntryData(pdbScoreItem, interfResFeatures);
+		return new EntryData(pdbScoreItem, interfResFeatures, interfContacts);
 	}
 
 	private static List<File> listAllDirs(boolean isDividedLayout, File rootDir) {
@@ -425,7 +434,7 @@ public class UploadToDb {
 			try {
 				long start = System.currentTimeMillis();
 				// this replaces whatever the db has for the entry
-				dao.write(entryData.getPdbInfoDB(), entryData.getInterfResFeaturesDB());
+				dao.write(entryData);
 				long end = System.currentTimeMillis();
 				logger.info("Done inserting {}. Time: {}ms", jobId, (end - start));
 				stats.countUploaded++;

@@ -59,6 +59,7 @@ public class EppicParams {
 	protected static final String  CONTACTS_FILE_SUFFIX = ".contacts";
 	protected static final String  SERIALIZED_PDBINFO_FILE_SUFFIX = ".pdbinfo.json";
 	protected static final String  SERIALIZED_INTERF_FEATURES_FILE_SUFFIX = ".interf_features.json";
+	protected static final String  SERIALIZED_INTERF_CONTACTS_FILE_SUFFIX = ".interf_contacts.json";
 
 	protected static final String  SERIALIZED_FILES_ZIP_SUFFIX = ".json.zip";
 	protected static final String  SCORES_FILE_SUFFIX = ".scores";

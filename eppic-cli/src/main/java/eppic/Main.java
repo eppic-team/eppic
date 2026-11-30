@@ -846,6 +846,7 @@ public class Main {
 			modelAdaptor.writeSerializedModelFiles(
 					params.getOutputFile(EppicParams.SERIALIZED_PDBINFO_FILE_SUFFIX),
 					params.getOutputFile(EppicParams.SERIALIZED_INTERF_FEATURES_FILE_SUFFIX),
+					params.getOutputFile(EppicParams.SERIALIZED_INTERF_CONTACTS_FILE_SUFFIX),
 					params.getOutputFile(EppicParams.SERIALIZED_FILES_ZIP_SUFFIX)
 					);
 
@@ -869,7 +870,7 @@ public class Main {
 			// uploader is created per entry, but the mongo client behind it is a jvm-wide
 			// singleton, so this does not open a connection per entry
 			new DbUploader(params.getDbConfigFile())
-					.upload(modelAdaptor.getPdbInfo(), modelAdaptor.getInterfFeatures());
+					.upload(modelAdaptor.getPdbInfo(), modelAdaptor.getInterfFeatures(), modelAdaptor.getInterfContacts());
 		}
 
 		return System.currentTimeMillis() - start;

@@ -80,6 +80,7 @@ public class DataModelAdaptor {
 	private PdbInfoDB pdbInfo;
 
 	private List<InterfaceResidueFeaturesDB> interfFeatures;
+	private List<InterfaceContactsDB> interfContacts;
 
 	private EppicParams params;
 	
@@ -99,6 +100,7 @@ public class DataModelAdaptor {
 	public DataModelAdaptor() {
 		pdbInfo = new PdbInfoDB();
 		interfFeatures = new ArrayList<>();
+		interfContacts = new ArrayList<>();
 		interfId2Warnings = new HashMap<>();
 	}
 	
@@ -108,6 +110,13 @@ public class DataModelAdaptor {
 
 	public List<InterfaceResidueFeaturesDB> getInterfFeatures() {
 		return interfFeatures;
+	}
+
+	/**
+	 * @return the contacts of the representative interface (the first member) of each interface cluster
+	 */
+	public List<InterfaceContactsDB> getInterfContacts() {
+		return interfContacts;
 	}
 
 	public void setChainOrigNames(Map<String, String> chainOrigNames) {
@@ -454,8 +463,11 @@ public class DataModelAdaptor {
 					}
 					
 				}); 
-				
-				
+
+				// the first member is the representative of the cluster: only it has its contacts stored
+				if (iDBs.size() == 1) {
+					interfContacts.add(createInterfaceContacts(interfaceDB));
+				}
 			}
 			
 			// setting isologous and infinite for cluster
@@ -1521,12 +1533,27 @@ public class DataModelAdaptor {
 		}
 	}
 	
-	public void writeSerializedModelFiles(File pdbInfoFile, File interfFeaturesFile, File zipFile) throws EppicException {
+	/**
+	 * The contacts of the given interface as needed to compare interfaces: residue pairs only,
+	 * leaving out those with residues that are not in a SEQRES sequence
+	 */
+	private InterfaceContactsDB createInterfaceContacts(InterfaceDB interfaceDB) {
+		List<int[]> pairs = new ArrayList<>();
+		for (ContactDB contact : interfaceDB.getContacts()) {
+			if (contact.getFirstResNumber() < 1 || contact.getSecondResNumber() < 1) continue;
+			pairs.add(new int[] {contact.getFirstResNumber(), contact.getSecondResNumber()});
+		}
+		return new InterfaceContactsDB(pdbInfo.getEntryId(), interfaceDB.getInterfaceId(),
+				interfaceDB.getClusterId(), pairs.toArray(new int[0][]));
+	}
+
+	public void writeSerializedModelFiles(File pdbInfoFile, File interfFeaturesFile, File interfContactsFile, File zipFile) throws EppicException {
 		try {
 			ConfigurableMapper.getMapper().writeValue(pdbInfoFile, pdbInfo);
 			ConfigurableMapper.getMapper().writeValue(interfFeaturesFile, interfFeatures);
+			ConfigurableMapper.getMapper().writeValue(interfContactsFile, interfContacts);
 
-			List<File> srcFiles = Arrays.asList(pdbInfoFile, interfFeaturesFile);
+			List<File> srcFiles = Arrays.asList(pdbInfoFile, interfFeaturesFile, interfContactsFile);
 			FileOutputStream fos = new FileOutputStream(zipFile);
 			ZipOutputStream zipOut = new ZipOutputStream(fos);
 			for (File fileToZip : srcFiles) {
