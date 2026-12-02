@@ -18,7 +18,7 @@ public class Main {
 		String toolName = args[0];
 		String[] toolParams = Arrays.copyOfRange(args, 1, args.length);
 		try {
-			Class<?> toolClass = Class.forName("eppic.db.loaders." + toolName);
+			Class<?> toolClass = findTool(toolName);
 			Method main = toolClass.getMethod("main", String[].class);
 			main.invoke(null, new Object[] { toolParams });
 		} catch (NoSuchMethodException | SecurityException | IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {
@@ -31,10 +31,24 @@ public class Main {
 		}
 	}
 
+	/**
+	 * Tools are either loaders (eppic.db.loaders) or analysis tools (eppic.db.tools)
+	 */
+	private static Class<?> findTool(String toolName) throws ClassNotFoundException {
+		for (String pkg : new String[] {"eppic.db.loaders.", "eppic.db.tools."}) {
+			try {
+				return Class.forName(pkg + toolName);
+			} catch (ClassNotFoundException e) {
+				// try the next package
+			}
+		}
+		throw new ClassNotFoundException(toolName);
+	}
+
 	private static void printUsageAndExit() {
 		System.err
 				.println("The first parameter must be the name of a tool.\n"
-						+ " Available tools: ClusterCrystalForms, ClusterSequences, CompareLattices, UploadToDb, UploadSearchSeqCacheToDb, UploadUniprotInfoToDb, UserJobCopier, DumpToXml, FindBiomimics");
+						+ " Available tools: UploadToDb, FindPdbIdsToLoad, UploadSearchSeqCacheToDb, UploadUniprotInfoToDb, FindIfNewUniProt, RemoveUserJobs, ClusterCrystalForms, CompareLattices, FindBiomimics");
 		System.exit(1);
 	}
 
