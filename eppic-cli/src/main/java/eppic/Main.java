@@ -83,12 +83,12 @@ public class Main {
 		this.stepCount = 1;
 	}
 	
-	public Structure getStructure() {
+	protected Structure getStructure() {
 		return pdb;
 	}
 
 	// needed for testing
-	public CrystalAssemblies getCrystalAssemblies() {
+	protected CrystalAssemblies getCrystalAssemblies() {
 	    return validAssemblies;
     }
 

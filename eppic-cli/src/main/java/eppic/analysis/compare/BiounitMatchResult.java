@@ -28,15 +28,13 @@ public class BiounitMatchResult {
 		EXTRA_EDGES,
 		/** The biounit is a proper (induced) part of the assembly, e.g. the PDB annotates a partial assembly */
 		SUBASSEMBLY,
-		/** Only produced by the operator-based matcher: the "parent" fallback match (see issue #47) */
-		PARENT,
 		/** No valid assembly matches */
 		NONE,
 		/** Matching not attempted, e.g. the biounit is too large */
 		SKIPPED;
 
 		public boolean isMatch() {
-			return this == EXACT || this == EXTRA_EDGES || this == SUBASSEMBLY || this == PARENT;
+			return this == EXACT || this == EXTRA_EDGES || this == SUBASSEMBLY;
 		}
 	}
 

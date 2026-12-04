@@ -117,12 +117,6 @@ public class EppicParams {
 	public static final double 	   DISULFIDE_BRIDGE_DIST = 2.05;
 	public static final double     DISULFIDE_BRIDGE_DIST_SIGMA = 0.1;
 	
-	/** 
-	 * The PDB biounit that we take as the PDB biounit annotation: since introduction of Biojava 
-	 * we have decided to use biounit 1 (whatever its type) and ignore the rest
-	 */
-	public static final int		   PDB_BIOUNIT_TO_USE = 1;
-	
 	/** The size of the thumbnails for wui */
 	public static final int       THUMBNAILS_SIZE = 75;
 
@@ -294,18 +288,6 @@ public class EppicParams {
 	
 	// an internal-only parameter, useful for testing
 	private boolean forceContractedAssemblyEnumeration;
-
-	/**
-	 * The algorithm used to match PDB-annotated biounits to EPPIC assemblies
-	 */
-	public enum BiounitMatcher {
-		/** The original algorithm: matching biounit operators to EPPIC interface operators */
-		OPERATORS,
-		/** Comparison of entity/interface-cluster labelled graphs, see {@link eppic.analysis.compare.BiounitGraphMatcher} */
-		GRAPH
-	}
-	public static final BiounitMatcher DEF_BIOUNIT_MATCHER = BiounitMatcher.OPERATORS;
-	private BiounitMatcher biounitMatcher;
 	
 	// some other fields
 	private File inFile;
@@ -371,7 +353,6 @@ public class EppicParams {
 		this.progressLog = System.out;
 		this.debug = false;
 		this.forceContractedAssemblyEnumeration = false; // should only be set to true for testing
-		this.biounitMatcher = DEF_BIOUNIT_MATCHER;
 	}
 
 	public void checkConfigFileInput() throws EppicException {
@@ -949,12 +930,4 @@ public class EppicParams {
 		this.forceContractedAssemblyEnumeration = forceContractedAssemblyEnumeration;
 	}
 	
-	public BiounitMatcher getBiounitMatcher() {
-		return biounitMatcher;
-	}
-
-	public void setBiounitMatcher(BiounitMatcher biounitMatcher) {
-		this.biounitMatcher = biounitMatcher;
-	}
-
 }

@@ -33,8 +33,6 @@ import org.slf4j.LoggerFactory;
 
 import eppic.analysis.compare.BiounitGraphMatcher;
 import eppic.analysis.compare.BiounitMatchResult;
-import eppic.analysis.compare.InterfaceMatcher;
-import eppic.analysis.compare.SimpleInterface;
 import eppic.commons.util.CallType;
 import eppic.commons.util.Goodies;
 import eppic.predictors.CombinedClusterPredictor;
@@ -93,7 +91,6 @@ public class DataModelAdaptor {
 	private HashMap<Integer,LinkedHashMap<String,InterfaceWarningDB>> interfId2Warnings;
 	
 	// a map to convert between asym ids and chain ids so that we can match PDB biounits correctly
-	private HashMap<String,String> asymIds2chainIds;
 
 	// data required to deal with entries with NCS ops (viral capsids mostly), if not an NCS entry then both should be null
 	private Map<String,String> chainOrigNames;
@@ -232,27 +229,8 @@ public class DataModelAdaptor {
 		pdbInfo.setNumChainClusters(chainClusterDBs.size());
 		pdbInfo.setChainClusters(chainClusterDBs);
 
-		initAsymIds2chainIdsMap(pdb);
 	}
 	
-	/**
-	 * Initialize the map of asym ids to chain ids, this is a hack needed to work around the
-	 * limitations of the data structure in Biojava 4.2. The map is used in the PDB biounit to our
-	 * own interfaces matching.
-	 * <p/>
-	 * Note that the map should work in most cases, but it's not guaranteed because there is a one-to-many
-	 * relationship between author chain ids and asym ids (internal ids). This is the best we can do 
-	 * with the data available from Biojava 4.2
-	 * TODO check if we still need with BioJava 5
-	 * @param pdb the structure
-	 */
-	private void initAsymIds2chainIdsMap(Structure pdb) {
-		asymIds2chainIds = new HashMap<>();
-		
-		for (Chain c : pdb.getChains()) {
-			asymIds2chainIds.put(c.getId(), c.getName());
-		}
-	}
 
 	private ChainClusterDB createChainCluster(EntityInfo compound, Map<String,String> chainOrigNames) {
 		ChainClusterDB chainClusterDB = new ChainClusterDB();
@@ -959,12 +937,7 @@ public class DataModelAdaptor {
 			return;
 		}
 		
-		BiounitMatchResult match;
-		if (params != null && params.getBiounitMatcher() == EppicParams.BiounitMatcher.GRAPH) {
-			match = matchBioUnitByGraph(bioAssembly, validAssemblies);
-		} else {
-			match = matchBioUnitByOperators(bioAssembly, validAssemblies);
-		}
+		BiounitMatchResult match = matchBioUnitByGraph(bioAssembly, validAssemblies);
 
 		if (match.getType() == BiounitMatchResult.MatchType.SKIPPED) {
 			LOGGER.warn("Matching of PDB biounit {} skipped: {}", bioAssemblyNumber, match.getReason());
@@ -988,7 +961,8 @@ public class DataModelAdaptor {
 		AssemblyScoreDB as = new AssemblyScoreDB();
 		as.setMethod(PDB_BIOUNIT_METHOD_PREFIX + bioAssemblyNumber);
 		as.setCallName(CallType.BIO.getName());
-		as.setCallReason(""); // empty for the moment, perhaps we could use it for authors/pisa
+		// the kind of match: exact, extra_edges, subassembly or none (in which case the assembly is a topologically invalid one)
+		as.setCallReason(match.getType().name().toLowerCase());
 		as.setScore(SCORE_NOT_AVAILABLE);
 		as.setConfidence(CONFIDENCE_NOT_AVAILABLE);
 
@@ -997,20 +971,23 @@ public class DataModelAdaptor {
 			as.setAssembly(matchingAssemblyDB);
 			
 			// we use the symmetry detected with biojava's quat symmetry detection just to double check that we get it right in eppic
-			String[] symmetries = getSymmetry(pdb, bioAssemblyNumber);
+			// (not done for subassemblies: there the biounit is only a part of the assembly and they will differ)
+			if (match.getType() != BiounitMatchResult.MatchType.SUBASSEMBLY) {
+				String[] symmetries = getSymmetry(pdb, bioAssemblyNumber);
 			
-			if (!getSymmetryString(matchingAssemblyDB.getAssemblyContents()).equals(symmetries[0])) {
-				LOGGER.warn("Symmetry calculated from graph is {} whilst detected from biounit is {}",
-						getSymmetryString(matchingAssemblyDB.getAssemblyContents()),symmetries[0]);
-			}
+				if (!getSymmetryString(matchingAssemblyDB.getAssemblyContents()).equals(symmetries[0])) {
+					LOGGER.warn("Symmetry calculated from graph is {} whilst detected from biounit is {}",
+							getSymmetryString(matchingAssemblyDB.getAssemblyContents()),symmetries[0]);
+				}
 			
-			// we represent the stoichiometries in db with parenthesis, e.g. A(2), we need to strip them before comparing 
-			String stoFromEppic = getStoichiometryString(matchingAssemblyDB.getAssemblyContents());
-			stoFromEppic = stoFromEppic.replaceAll("[()]", "");
+				// we represent the stoichiometries in db with parenthesis, e.g. A(2), we need to strip them before comparing 
+				String stoFromEppic = getStoichiometryString(matchingAssemblyDB.getAssemblyContents());
+				stoFromEppic = stoFromEppic.replaceAll("[()]", "");
 			
-			if (!stoFromEppic.equals(symmetries[1])) {
-				LOGGER.warn("Stoichiometry calculated from graph is {} whilst detected from biounit is {}",
-						stoFromEppic,symmetries[1]);
+				if (!stoFromEppic.equals(symmetries[1])) {
+					LOGGER.warn("Stoichiometry calculated from graph is {} whilst detected from biounit is {}",
+							stoFromEppic,symmetries[1]);
+				}
 			}
 			matchingAssemblyDB.addAssemblyScore(as);
 			
@@ -1045,7 +1022,7 @@ public class DataModelAdaptor {
 			assembly.setInterfaceClusterIds(pdbAssembly.toString());
 
 			if (match.getNumNodes() > 0) {
-				// the graph matcher knows the biounit's size: we fill the contents with it and with biojava's symmetry
+				// we fill the contents with the biounit's size and with biojava's symmetry
 				String[] symmetries = getSymmetry(pdb, bioAssemblyNumber);
 				AssemblyContentDB acDB = new AssemblyContentDB();
 				acDB.setAssembly(assembly);
@@ -1057,22 +1034,6 @@ public class DataModelAdaptor {
 				assembly.setAssemblyContents(acDBs);
 			}
 
-			// TODO fill the AssemblyContents for the operators matcher
-			//assembly.setMmSize(invalidAssembly.getSize());
-			//assembly.setComposition(composition);			
-			//assembly.setSymmetry(sym);
-			//assembly.setStoichiometry(stoic);
-			
-			// this is how to get the sym info from biojava qs detected ones
-			//assembly.setMmSize(bioAssembly.getMacromolecularSize());
-			//assembly.setSymmetry(symmetries[0]);
-			//assembly.setStoichiometry(symmetries[1]);
-			//assembly.setPseudoSymmetry(symmetries[2]);
-			//assembly.setPseudoStoichiometry(symmetries[3]);
-			//assembly.setPdbCode(pdbInfo.getPdbCode());			
-
-			
-			
 			assembly.addAssemblyScore(as);
 			
 			as.setAssembly(assembly);
@@ -1097,55 +1058,8 @@ public class DataModelAdaptor {
 	}
 	
 	/**
-	 * Matches the given PDB biounit to the valid assemblies with the original operator-based algorithm:
-	 * biounit operator pairs are matched to EPPIC interfaces, the matched interface clusters generate an assembly that
-	 * is compared to the valid ones.
-	 * @param bioAssembly the PDB biounit
-	 * @param validAssemblies the valid assemblies
-	 * @return the result
-	 */
-	public BiounitMatchResult matchBioUnitByOperators(BioAssemblyInfo bioAssembly, CrystalAssemblies validAssemblies) {
-		long start = System.currentTimeMillis();
-
-		CrystalCell cell = null;
-		if (validAssemblies.getStructure().getCrystallographicInfo()!=null && validAssemblies.getStructure().isCrystallographic()) {
-			cell = validAssemblies.getStructure().getCrystallographicInfo().getCrystalCell();
-		}
-
-		Set<Integer> matchingClusterIds = matchToInterfaceClusters(bioAssembly, cell);
-
-		// Cases like 1m4x_1 (5040 operators) or 1m4x_3 (420 operators) take forever to run
-		// matchToInterfaceClusters() and SimpleInterface.createSimpleInterfaceListFromPdbBioUnit() within
-		// Because algorithm is O(n2) currently
-		if (matchingClusterIds==null) {
-			BiounitMatchResult r = BiounitMatchResult.skipped("too many interface combinations");
-			r.setTimeMs(System.currentTimeMillis() - start);
-			return r;
-		}
-
-		Assembly pdbAssembly = validAssemblies.generateAssembly(matchingClusterIds);
-
-		BiounitMatchResult.MatchType type = BiounitMatchResult.MatchType.NONE;
-		Assembly matchingAssembly = null;
-		for (Assembly a:validAssemblies) {
-			if (a.equals(pdbAssembly)) {
-				matchingAssembly = a;
-				type = BiounitMatchResult.MatchType.EXACT;
-				break;
-			}
-		}
-		if (matchingAssembly == null) {
-			matchingAssembly = getMatchingAssembly(pdbAssembly, validAssemblies);
-			if (matchingAssembly != null) type = BiounitMatchResult.MatchType.PARENT;
-		}
-
-		BiounitMatchResult r = new BiounitMatchResult(type, matchingAssembly, matchingClusterIds);
-		r.setTimeMs(System.currentTimeMillis() - start);
-		return r;
-	}
-
-	/**
-	 * Matches the given PDB biounit to the valid assemblies with {@link BiounitGraphMatcher}
+	 * Matches the given PDB biounit to the valid assemblies with {@link BiounitGraphMatcher}.
+	 * The matcher is created once per set of valid assemblies and reused for all biounits of the entry
 	 * @param bioAssembly the PDB biounit
 	 * @param validAssemblies the valid assemblies
 	 * @return the result
@@ -1160,91 +1074,6 @@ public class DataModelAdaptor {
 		return biounitGraphMatcher.match(bioAssembly);
 	}
 
-	private static Assembly getMatchingAssembly(Assembly pdbAssembly, CrystalAssemblies validAssemblies) {
-		
-		for (Assembly a:validAssemblies) {
-			if (a.equals(pdbAssembly)) return a;
-		}
-		
-		// if nothing returns, we still have to try whether any of our assemblies is a parent of pdbAssembly
-		// We need this kind of matching for cases like 3cfh (see issue https://github.com/eppic-team/eppic/issues/47):
-		//   in 3cfh the list of engaged interfaces that we detect from the PDB contains 
-		//   a tiny interface cluster (12) that is thrown away by our validity detector (the
-		//   edge that would make the graph isomorphic is missing because it falls below the 35A2 area cutoff)
-		//   Thus none of our valid assemblies match the PDB one strictly and we need to do the trick below
-		
-		Assembly matching = null;
-		
-		for (Assembly a:validAssemblies) {
-			if (pdbAssembly.isChild(a) && 
-					pdbAssembly.getAssemblyGraph().getSubAssemblies().get(0).getStoichiometry().getCountForIndex(0) ==
-					a.getAssemblyGraph().getSubAssemblies().get(0).getStoichiometry().getCountForIndex(0)) {
-				
-				if (matching!=null) 
-					LOGGER.warn("More than 1 assembly in list of valid assemblies matches the PDB annotated bio unit assembly. Only last one {} will be considered",a.toString());
-				
-				matching = a;
-			}
-		}
-		
-		// if no match it will be null
-		return matching;
-		
-	}
-	
-	/**
-	 * For the given PDB bio unit (first in PDB annotation), map the PDB-annotated interfaces 
-	 * to our interface cluster ids
-	 * @param bioUnit
-	 * @param cell
-	 * @return the list of matching cluster ids
-	 */
-	private Set<Integer> matchToInterfaceClusters(BioAssemblyInfo bioUnit, CrystalCell cell) {
-
-		// the Set will eliminate duplicates if any found, I'm not sure if duplicates are even possible really...
-		Set<Integer> matchingClusterIds = new TreeSet<>();
-
-		List<SimpleInterface> bioUnitInterfaces = SimpleInterface.createSimpleInterfaceListFromPdbBioUnit(bioUnit, cell, asymIds2chainIds);
-		if (bioUnitInterfaces==null) return null;
-
-		InterfaceMatcher im = new InterfaceMatcher(pdbInfo.getInterfaceClusters(),bioUnitInterfaces);
-		for (InterfaceClusterDB ic:pdbInfo.getInterfaceClusters()) {
-			for (InterfaceDB i:ic.getInterfaces()) {
-				if (im.oursMatch(i.getInterfaceId())) {
-					matchingClusterIds.add(ic.getClusterId()); 							 
-				} 
-			}
-		}
-
-		if (!im.checkTheirsMatch()) {
-			StringBuilder msg = new StringBuilder();
-			for (SimpleInterface theirI:im.getTheirsNotMatching()) {
-				msg.append(theirI.toString()).append("\t");
-			}
-
-			// This actually happens even if the mapping is fine. That's because we enumerate the biounit 
-			// interfaces exhaustively, and thus sometimes an interface might not happen in reality because 
-			// 2 molecules don't make a contact. 
-			LOGGER.info("Some interfaces of PDB bio unit "+EppicParams.PDB_BIOUNIT_TO_USE+
-					" do not match any of the EPPIC interfaces."+ 
-					" Non-matching interfaces are: "+msg.toString());
-
-		}
-
-		if (!im.checkOneToOneMapping()) {
-			// This is not really a mapping problem, that's why it is only logged INFO
-			// It will happen in many bona-fide proper mappings:
-			// e.g. 2a7n or 1ae9 (the bio interfaces are in 4-fold or 3-fold xtal axes and thus 
-			//      the operators given in bio-unit are repeated, for instance for 3-fold the operator 
-			//      appears twice to construct the 2 symmetry partners, while in eppic it appears only once)
-			LOGGER.info("Multiple match for an interface of PDB bio unit "+EppicParams.PDB_BIOUNIT_TO_USE);
-		}
-
-		
-		
-		return matchingClusterIds;
-	}
-	
 	protected static String getSymmetryString(List<AssemblyContentDB> acDBs) {
 		StringBuilder sb = new StringBuilder();
 		for (int i=0;i<acDBs.size();i++	) {
