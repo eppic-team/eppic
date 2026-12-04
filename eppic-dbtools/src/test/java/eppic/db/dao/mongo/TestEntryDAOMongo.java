@@ -7,6 +7,7 @@ import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
 import eppic.db.dao.DaoException;
 import eppic.db.dao.EntryDAO;
+import eppic.db.dao.InterfaceContactsDAO;
 import eppic.db.dao.InterfaceResidueFeaturesDAO;
 import eppic.db.dao.PDBInfoDAO;
 import eppic.db.loaders.EntryData;
@@ -18,14 +19,16 @@ import eppic.model.db.AssemblyScoreDB;
 import eppic.model.db.GraphEdgeDB;
 import eppic.model.db.GraphNodeDB;
 import eppic.model.db.InterfaceClusterDB;
+import eppic.model.db.InterfaceContactsDB;
 import eppic.model.db.InterfaceResidueFeaturesDB;
 import eppic.model.db.PdbInfoDB;
 import org.bson.Document;
+import org.bson.types.Binary;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import javax.persistence.NoResultException;
+import jakarta.persistence.NoResultException;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -93,6 +96,39 @@ public class TestEntryDAOMongo {
         PdbInfoDB noAssemblies = dao.getPDBInfo("1abc", false);
         assertTrue(noAssemblies.getAssemblies().isEmpty());
         assertEquals(3, noAssemblies.getInterfaceClusters().size());
+    }
+
+    @Test
+    public void testContacts() throws DaoException {
+        InterfaceContactsDAO contactsDao = new InterfaceContactsDAOMongo(mongoDb);
+        entryDao.write(new EntryData(createEntry("1abc", 2), createFeatures("1abc", 3), createContacts("1abc", 2)));
+        entryDao.insertAll(List.of(new EntryData(createEntry("2abc", 1), createFeatures("2abc", 1), createContacts("2abc", 1))));
+        assertTrue(MongoUtils.hasExpectedIndices(mongoDb, InterfaceContactsDB.class));
+
+        Document doc = mongoDb.getCollection("InterfaceContacts").find(new Document("entryId", "1abc").append("interfaceId", 2)).first();
+        assertNotNull(doc);
+        assertTrue("Contacts must be stored as binary", doc.get("contacts") instanceof Binary);
+
+        List<InterfaceContactsDB> read = contactsDao.getInterfContacts("1abc");
+        List<InterfaceContactsDB> expected = createContacts("1abc", 2);
+        assertEquals(expected.size(), read.size());
+        for (int i = 0; i < expected.size(); i++) {
+            TestInterfaceContacts.assertSame(expected.get(i), read.get(i));
+        }
+        TestInterfaceContacts.assertSame(expected.get(1), contactsDao.getInterfContacts("1abc", 2));
+        assertNull(contactsDao.getInterfContacts("1abc", 3));
+        assertTrue(contactsDao.getInterfContacts("3abc").isEmpty());
+
+        // replacing the entry replaces its contacts, also with none (e.g. from an old serialized file)
+        entryDao.write(new EntryData(createEntry("1abc", 2), createFeatures("1abc", 3), createContacts("1abc", 1)));
+        assertEquals(1, contactsDao.getInterfContacts("1abc").size());
+        entryDao.write(createEntry("1abc", 2), createFeatures("1abc", 3));
+        assertTrue(contactsDao.getInterfContacts("1abc").isEmpty());
+
+        entryDao.write(new EntryData(createEntry("1abc", 2), createFeatures("1abc", 3), createContacts("1abc", 2)));
+        assertTrue(entryDao.remove("1abc"));
+        assertTrue(contactsDao.getInterfContacts("1abc").isEmpty());
+        assertEquals(1, contactsDao.getInterfContacts("2abc").size());
     }
 
     @Test
@@ -267,9 +303,21 @@ public class TestEntryDAOMongo {
             EntryData entryData = UploadToDb.readSerializedFile(file);
             assertNotNull(entryData);
             PdbInfoDB pdbInfo = entryData.getPdbInfoDB();
-            entryDao.write(pdbInfo, entryData.getInterfResFeaturesDB());
+            entryDao.write(entryData);
             assertEquals(entryData.getInterfResFeaturesDB().size(),
                     mongoDb.getCollection("InterfaceResidueFeatures").countDocuments(new Document("entryId", pdbInfo.getEntryId())));
+            if (entryData.getInterfContactsDB() != null) {
+                // one per interface cluster
+                assertEquals(pdbInfo.getInterfaceClusters().size(), entryData.getInterfContactsDB().size());
+                List<InterfaceContactsDB> read = new InterfaceContactsDAOMongo(mongoDb).getInterfContacts(pdbInfo.getEntryId());
+                assertEquals(entryData.getInterfContactsDB().size(), read.size());
+                for (InterfaceContactsDB contacts : read) {
+                    InterfaceClusterDB cluster = pdbInfo.getInterfaceClusters().stream()
+                            .filter(ic -> ic.getClusterId() == contacts.getInterfaceClusterId()).findFirst().orElseThrow();
+                    assertEquals("The contacts must be those of the representative interface",
+                            cluster.getInterfaces().get(0).getInterfaceId(), contacts.getInterfaceId());
+                }
+            }
             assertEquals(pdbInfo.getAssemblies().size(),
                     mongoDb.getCollection("Assembly").countDocuments(new Document("entryId", pdbInfo.getEntryId())));
             // What must come back is what a single document with everything would give. That is
@@ -382,6 +430,15 @@ public class TestEntryDAOMongo {
             pdbInfo.addAssembly(assembly);
         }
         return pdbInfo;
+    }
+
+    private static List<InterfaceContactsDB> createContacts(String entryId, int numInterfaces) {
+        List<InterfaceContactsDB> contacts = new ArrayList<>();
+        for (int interfaceId = 1; interfaceId <= numInterfaces; interfaceId++) {
+            contacts.add(new InterfaceContactsDB(entryId, interfaceId, interfaceId,
+                    new int[][] {{interfaceId, 10}, {interfaceId + 1, 70000 * (interfaceId % 2)  + 1}}));
+        }
+        return contacts;
     }
 
     private static List<InterfaceResidueFeaturesDB> createFeatures(String entryId, int numInterfaces) {

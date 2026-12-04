@@ -11,9 +11,11 @@ import eppic.db.dao.EntryDAO;
 import eppic.db.loaders.EntryData;
 import eppic.db.mongoutils.MongoUtils;
 import eppic.model.db.AssemblyDB;
+import eppic.model.db.InterfaceContactsDB;
 import eppic.model.db.InterfaceResidueFeaturesDB;
 import eppic.model.db.PdbInfoDB;
 import org.bson.Document;
+import org.bson.types.Binary;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +30,8 @@ import java.util.Map;
  * <li>one per assembly in the Assembly collection (see {@link AssemblyDB}), identified by
  * the entry id and the assembly id</li>
  * <li>one per interface in the InterfaceResidueFeatures collection</li>
+ * <li>one per interface cluster in the InterfaceContacts collection, with the contacts of
+ * its representative interface (see {@link InterfaceContactsDB})</li>
  * </ul>
  * The PdbInfo document is what makes an entry exist: it is what readers look for first. So it
  * is always the last one to be written and the first one to be removed, and thus an entry that
@@ -54,6 +58,11 @@ public class EntryDAOMongo implements EntryDAO {
      * so that the assemblies are read in the order in which they were written.
      */
     static final String ASSEMBLY_POSITION_FIELD = "position";
+    /**
+     * The field of InterfaceContactsDB with the packed contacts. They are stored as BSON
+     * binary, rather than as the base64 string that the object mapper would make of them.
+     */
+    static final String CONTACTS_FIELD = "contacts";
 
     private static final int DUPLICATE_KEY_ERROR_CODE = 11000;
 
@@ -61,6 +70,7 @@ public class EntryDAOMongo implements EntryDAO {
     private final MongoCollection<Document> pdbInfoCollection;
     private final MongoCollection<Document> assemblyCollection;
     private final MongoCollection<Document> interfResFeaturesCollection;
+    private final MongoCollection<Document> interfContactsCollection;
     private final MongoDatabase mongoDb;
 
     private boolean initialised = false;
@@ -84,15 +94,16 @@ public class EntryDAOMongo implements EntryDAO {
         pdbInfoCollection = mongoDb.getCollection(MongoUtils.getTableMetadataFromJpa(PdbInfoDB.class).name());
         assemblyCollection = mongoDb.getCollection(MongoUtils.getTableMetadataFromJpa(AssemblyDB.class).name());
         interfResFeaturesCollection = mongoDb.getCollection(MongoUtils.getTableMetadataFromJpa(InterfaceResidueFeaturesDB.class).name());
+        interfContactsCollection = mongoDb.getCollection(MongoUtils.getTableMetadataFromJpa(InterfaceContactsDB.class).name());
     }
 
     @Override
-    public void write(PdbInfoDB pdbInfo, List<InterfaceResidueFeaturesDB> interfResFeatures) throws DaoException {
-        String entryId = pdbInfo.getEntryId();
+    public void write(EntryData entry) throws DaoException {
+        String entryId = entry.getPdbInfoDB().getEntryId();
         try {
             init();
             EntryDocuments docs = new EntryDocuments();
-            docs.add(pdbInfo, interfResFeatures);
+            docs.add(entry);
 
             if (transactional) {
                 try (ClientSession session = mongoClient.startSession()) {
@@ -126,7 +137,7 @@ public class EntryDAOMongo implements EntryDAO {
             init();
             EntryDocuments docs = new EntryDocuments();
             for (EntryData entry : entries) {
-                docs.add(entry.getPdbInfoDB(), entry.getInterfResFeaturesDB());
+                docs.add(entry);
             }
             try {
                 insert(null, docs);
@@ -164,7 +175,7 @@ public class EntryDAOMongo implements EntryDAO {
         Document query = new Document(ENTRY_ID_FIELD, entryId);
         // the PdbInfo document first: without it the entry does not exist anymore
         long removed = 0;
-        for (MongoCollection<Document> collection : List.of(pdbInfoCollection, assemblyCollection, interfResFeaturesCollection)) {
+        for (MongoCollection<Document> collection : List.of(pdbInfoCollection, assemblyCollection, interfResFeaturesCollection, interfContactsCollection)) {
             long count = session == null ?
                     collection.deleteMany(query).getDeletedCount() :
                     collection.deleteMany(session, query).getDeletedCount();
@@ -179,6 +190,7 @@ public class EntryDAOMongo implements EntryDAO {
         // the PdbInfo documents last: they are what makes the entries exist
         insert(session, assemblyCollection, docs.assemblies);
         insert(session, interfResFeaturesCollection, docs.interfResFeatures);
+        insert(session, interfContactsCollection, docs.interfContacts);
         insert(session, pdbInfoCollection, docs.pdbInfos);
     }
 
@@ -208,6 +220,7 @@ public class EntryDAOMongo implements EntryDAO {
                 Document query = new Document(ENTRY_ID_FIELD, new Document("$in", withoutPdbInfo));
                 assemblyCollection.deleteMany(query);
                 interfResFeaturesCollection.deleteMany(query);
+                interfContactsCollection.deleteMany(query);
             }
         } catch (Exception e) {
             logger.warn("Could not remove the documents left behind by the failed insertion of {}: {}", entryIds, e.getMessage());
@@ -225,7 +238,7 @@ public class EntryDAOMongo implements EntryDAO {
         // Reading the documents of an entry must not be a scan of a whole collection, so the
         // indices are not left to whoever sets up the db. This also creates the collections,
         // which in older MongoDB versions can't be done within a transaction.
-        for (Class<?> modelClass : List.of(PdbInfoDB.class, AssemblyDB.class, InterfaceResidueFeaturesDB.class)) {
+        for (Class<?> modelClass : List.of(PdbInfoDB.class, AssemblyDB.class, InterfaceResidueFeaturesDB.class, InterfaceContactsDB.class)) {
             try {
                 if (!MongoUtils.hasExpectedIndices(mongoDb, modelClass)) {
                     logger.info("Creating indices in db {} for {}", mongoDb.getName(), modelClass.getSimpleName());
@@ -256,14 +269,26 @@ public class EntryDAOMongo implements EntryDAO {
     }
 
     /**
+     * @return the document for the given contacts, with the packed contacts as BSON binary
+     */
+    static Document toDocument(InterfaceContactsDB contacts) {
+        Document doc = MongoUtils.convertValueToDocument(contacts);
+        doc.put(CONTACTS_FIELD, new Binary(contacts.getContacts() == null ? new byte[0] : contacts.getContacts()));
+        return doc;
+    }
+
+    /**
      * The documents to write for some entries, per collection
      */
     private static class EntryDocuments {
         final List<Document> pdbInfos = new ArrayList<>();
         final List<Document> assemblies = new ArrayList<>();
         final List<Document> interfResFeatures = new ArrayList<>();
+        final List<Document> interfContacts = new ArrayList<>();
 
-        void add(PdbInfoDB pdbInfo, List<InterfaceResidueFeaturesDB> features) {
+        void add(EntryData entry) {
+            PdbInfoDB pdbInfo = entry.getPdbInfoDB();
+            List<InterfaceResidueFeaturesDB> features = entry.getInterfResFeaturesDB();
             Document pdbInfoDoc = MongoUtils.convertValueToDocument(pdbInfo);
             // the assemblies are taken out of the PdbInfo document to be documents themselves
             Object assembliesInDoc = pdbInfoDoc.remove(ASSEMBLIES_FIELD);
@@ -281,6 +306,11 @@ public class EntryDAOMongo implements EntryDAO {
             if (features != null) {
                 for (InterfaceResidueFeaturesDB feature : features) {
                     interfResFeatures.add(MongoUtils.convertValueToDocument(feature));
+                }
+            }
+            if (entry.getInterfContactsDB() != null) {
+                for (InterfaceContactsDB contacts : entry.getInterfContactsDB()) {
+                    interfContacts.add(toDocument(contacts));
                 }
             }
         }

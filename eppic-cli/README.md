@@ -90,8 +90,6 @@ gunzip -c uniref100.fasta.gz | makeblastdb -dbtype prot -logfile makeblastdb.log
 
    - MMseqs2 binary, downloadable from 
      https://github.com/soedinglab/MMseqs2
-     
-   - Clustalo, downloadable from http://www.clustal.org/omega/
 
 ### Building
    - A pre-built package is available from http://eppic-web.org/downloads/eppic.zip
@@ -112,7 +110,6 @@ gunzip -c uniref100.fasta.gz | makeblastdb -dbtype prot -logfile makeblastdb.log
      - BLAST_DB
      - MMSEQS_BIN
      - BLASTP_BIN
-     - CLUSTALO_BIN
    
      to their appropriate paths. 
      Optionally you can also set PYMOL_EXE and GRAPHVIZ_EXE (needed for

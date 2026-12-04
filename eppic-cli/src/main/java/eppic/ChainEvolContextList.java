@@ -194,7 +194,7 @@ public class ChainEvolContextList implements Serializable {
 	}
 	
 	public void retrieveQueryData(EppicParams params) throws EppicException {
-		params.getProgressLog().println("Finding query's UniProt mappings through SIFTS or blasting");
+		params.getProgressLog().println("Finding query's UniProt mappings through SIFTS");
 		params.getProgressLog().print("chains: ");
 		
 		openConnections(params);
@@ -204,13 +204,9 @@ public class ChainEvolContextList implements Serializable {
 			try {
 				chainEvCont.retrieveQueryData(params);
 
-			} catch (BlastException e) {
-				throw new EppicException(e,"Couldn't run blast to retrieve query's UniProt mapping: "+e.getMessage(),true);
 			} catch (IOException e) {
 				throw new EppicException(e,"Problems while retrieving query data: "+e.getMessage(),true);
-			} catch (InterruptedException e) {
-				throw new EppicException(e,"Thread interrupted while running blast for retrieving query data: "+e.getMessage(),true);
-			} 
+			}
 			catch (Exception e) { // for any kind of exceptions thrown while connecting through uniprot REST API
 				String msg = null;
 				if (useLocalUniprot) {
@@ -369,8 +365,7 @@ public class ChainEvolContextList implements Serializable {
 	
 	public void align(EppicParams params) throws EppicException {
 		
-		String alignProgram = "clustalo"; 
-		params.getProgressLog().println("Aligning protein sequences with "+ alignProgram);
+		params.getProgressLog().println("Aligning protein sequences to query");
 		params.getProgressLog().print("chains: ");
 		for (ChainEvolContext chainEvCont:cecs.values()) {
 			if (!chainEvCont.hasQueryMatch()) {
@@ -380,12 +375,10 @@ public class ChainEvolContextList implements Serializable {
 			
 			params.getProgressLog().print(chainEvCont.getRepresentativeChainCode()+" ");
 			try {
-				chainEvCont.align(params);
+				chainEvCont.align();
 			} catch (IOException e) {
-				throw new EppicException(e, "Problems while running "+alignProgram+" to align protein sequences: "+e.getMessage(),true);
-			} catch (InterruptedException e) {
-				throw new EppicException(e, "Thread interrupted while running "+alignProgram+" to align protein sequences: "+e.getMessage(),true);
-			} 
+				throw new EppicException(e, "Problems while aligning protein sequences: "+e.getMessage(),true);
+			}
 
 		}
 		params.getProgressLog().println();

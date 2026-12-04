@@ -4,6 +4,7 @@ import com.mongodb.client.MongoDatabase;
 import eppic.db.dao.DaoException;
 import eppic.db.dao.EntryDAO;
 import eppic.db.dao.mongo.EntryDAOMongo;
+import eppic.db.loaders.EntryData;
 import eppic.db.mongoutils.DbPropertiesReader;
 import eppic.model.db.PdbInfoDB;
 import org.slf4j.Logger;
@@ -13,6 +14,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.List;
 
+import eppic.model.db.InterfaceContactsDB;
 import eppic.model.db.InterfaceResidueFeaturesDB;
 
 /**
@@ -57,13 +59,13 @@ public class DbUploader {
      * be in the db: a task that is retried recomputes entries it already did, and a full
      * recompute goes over entries that previous runs loaded.
      */
-    public void upload(PdbInfoDB pdbInfo, List<InterfaceResidueFeaturesDB> interfResFeatures)
-            throws EppicException {
+    public void upload(PdbInfoDB pdbInfo, List<InterfaceResidueFeaturesDB> interfResFeatures,
+                       List<InterfaceContactsDB> interfContacts) throws EppicException {
 
         String entryId = pdbInfo.getEntryId();
         long start = System.currentTimeMillis();
         try {
-            entryDao.write(pdbInfo, interfResFeatures);
+            entryDao.write(new EntryData(pdbInfo, interfResFeatures, interfContacts));
         } catch (DaoException e) {
             throw new EppicException(e, "Could not upload data for " + entryId + " to db: "
                     + e.getMessage(), true);

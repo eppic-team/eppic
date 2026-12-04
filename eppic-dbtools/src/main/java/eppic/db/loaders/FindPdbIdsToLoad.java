@@ -39,7 +39,7 @@ public class FindPdbIdsToLoad {
 
     private static final Logger logger = LoggerFactory.getLogger(FindPdbIdsToLoad.class);
 
-    private static final List<Class<?>> COLLECTIONS_TO_RESET = List.of(PdbInfoDB.class, AssemblyDB.class, InterfaceResidueFeaturesDB.class, HitHspDB.class, UniProtInfoDB.class, UniProtMetadataDB.class);
+    private static final List<Class<?>> COLLECTIONS_TO_RESET = List.of(PdbInfoDB.class, AssemblyDB.class, InterfaceResidueFeaturesDB.class, InterfaceContactsDB.class, HitHspDB.class, UniProtInfoDB.class, UniProtMetadataDB.class);
     private static final String DEFAULT_CIF_BASE_URL = "https://models.rcsb.org/";
 
     private static String dbName = null;
@@ -161,12 +161,12 @@ public class FindPdbIdsToLoad {
                 MongoUtils.createIndices(mongoDb, coll);
             });
         } else {
-            // we might be doing incremental but start from an empty db: we must add indexes in this case too
+            // we might be doing incremental but start from an empty db: we must add indexes in this case too.
+            // createIndex is a no-op for an index that already exists, so they are always created rather than
+            // checking first whether the collection is empty, which on a full db meant counting every document.
             COLLECTIONS_TO_RESET.forEach(coll -> {
-                        if (MongoUtils.isCollectionEmpty(mongoDb, coll)) {
-                            logger.info("Empty {} collection. Creating indices for it, even though we are in INCREMENTAL mode", coll.getName());
-                            MongoUtils.createIndices(mongoDb, coll);
-                        }
+                logger.info("Ensuring indices exist for {} collection (INCREMENTAL mode)", coll.getName());
+                MongoUtils.createIndices(mongoDb, coll);
             });
         }
 

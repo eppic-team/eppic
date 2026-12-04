@@ -59,6 +59,7 @@ public class EppicParams {
 	protected static final String  CONTACTS_FILE_SUFFIX = ".contacts";
 	protected static final String  SERIALIZED_PDBINFO_FILE_SUFFIX = ".pdbinfo.json";
 	protected static final String  SERIALIZED_INTERF_FEATURES_FILE_SUFFIX = ".interf_features.json";
+	protected static final String  SERIALIZED_INTERF_CONTACTS_FILE_SUFFIX = ".interf_contacts.json";
 
 	protected static final String  SERIALIZED_FILES_ZIP_SUFFIX = ".json.zip";
 	protected static final String  SCORES_FILE_SUFFIX = ".scores";
@@ -160,9 +161,6 @@ public class EppicParams {
 	private static final File     DEF_BLASTP_BIN = new File("/usr/bin/blastp"); // from blast+ package
 	private static final File     DEF_MMSEQS_BIN = new File("/usr/bin/mmseqs2");
 
-	// default aligner programs execs: blank files, so that we can control that one and only one is set (see checkConfigFileInput)
-	private static final File	  DEF_CLUSTALO_BIN = new File("");
-	
 	// default pymol exec
 	private static final File	  DEF_PYMOL_EXE = new File("/usr/bin/pymol");
 
@@ -178,6 +176,8 @@ public class EppicParams {
 	public static final double    DEF_MIN_ASA_FOR_SURFACE = 5;
 	// default minimum number of atoms for a cofactor to be considered for ASA calculations purposes, if -1 all ignored
 	public static final int		  DEF_MIN_SIZE_COFACTOR_FOR_ASA = 40;
+	// default minimum number of atoms for a group with biological metals to be considered a cofactor (see CofactorFilter)
+	public static final int		  DEF_MIN_SIZE_METAL_COFACTOR_FOR_ASA = 10;
 	
 	// default alphabet for entropy calculation 
 	public static final AAAlphabet DEF_ENTROPY_ALPHABET = new AAAlphabet(AAAlphabet.MIRNY_6);
@@ -188,16 +188,10 @@ public class EppicParams {
 	public static final double	  DEF_HOM_ID_STEP = 0.05;
 	private static final double   DEF_MIN_QUERY_COV_FOR_IDENTICALS_REMOVAL = 0.85;
 	
-	// default pdb2uniprot mapping blast thresholds
-	private static final double   DEF_PDB2UNIPROT_ID_THRESHOLD = 0.90;
-	private static final double   DEF_PDB2UNIPROT_QCOV_THRESHOLD = 0.85;
 	
 	private static final boolean  DEF_ALLOW_CHIMERAS = false;
 	
 	private static final boolean  DEF_USE_PDB_CODE_FROM_FILE = false;
-
-	// default cache dirs
-	private static final String   DEF_ALN_CACHE_DIR = null;
 	
 	// default use uniparc
 	private static final boolean  DEF_USE_UNIPARC = true;
@@ -329,7 +323,6 @@ public class EppicParams {
 
 	private File     mmseqsBin;
 
-	private File	 clustaloBin;
 	
 	private File	 pymolExe;
 	private File	 graphvizExe;
@@ -339,21 +332,19 @@ public class EppicParams {
 	private int 	 nSpherePointsASAcalc;
 	
 	private double 	 minAsaForSurface;
-	private int 	 minSizeCofactorForAsa;	
+	private int 	 minSizeCofactorForAsa = DEF_MIN_SIZE_COFACTOR_FOR_ASA;	
+	private int 	 minSizeMetalCofactorForAsa = DEF_MIN_SIZE_METAL_COFACTOR_FOR_ASA;
 	
 	private double   queryCoverageCutoff;
 	private int      minNumSeqs;
 	
 	private double   minQueryCovForIdenticalsRemoval;
 	
-	private double   pdb2uniprotIdThreshold;
-	private double   pdb2uniprotQcovThreshold;
 	
 	private boolean  allowChimeras;
 	
 	private boolean  usePdbCodeFromFile;
 			
-	private String   alnCacheDir;
 	
 	private boolean  useUniparc;
 	
@@ -439,11 +430,6 @@ public class EppicParams {
 			}
 			if (!mmseqsBin.exists()) {
 				throw new EppicException(null,"The MMSEQS_BIN path given in config file does not exist: "+mmseqsBin,true);
-			}
-			
-			// alignment programs: we allow one and only one to be set
-			if (!clustaloBin.exists()) {
-				throw new EppicException(null,"CLUSTALO_BIN must be set to a valid value in config file.",true);
 			}
 			
 		}
@@ -608,6 +594,10 @@ public class EppicParams {
 	
 	public int getMinSizeCofactorForAsa() {
 		return minSizeCofactorForAsa;
+	}
+
+	public int getMinSizeMetalCofactorForAsa() {
+		return minSizeMetalCofactorForAsa;
 	}
 	
 	public int getMinCoreSizeForBio() {
@@ -826,9 +816,6 @@ public class EppicParams {
 
 			mmseqsBin       = new File(p.getProperty("MMSEQS_BIN", DEF_MMSEQS_BIN.toString()));
 
-			// for alignment programs we either read them or set them to null
-			clustaloBin		= new File(p.getProperty("CLUSTALO_BIN", DEF_CLUSTALO_BIN.toString()));
-			
 			pymolExe		= new File(p.getProperty("PYMOL_EXE", DEF_PYMOL_EXE.toString()));
 			
 			graphvizExe		= new File(p.getProperty("GRAPHVIZ_EXE", DEF_GRAPHVIZ_EXE.toString()));
@@ -841,6 +828,8 @@ public class EppicParams {
 			
 			minSizeCofactorForAsa = Integer.parseInt(p.getProperty("MIN_SIZE_COFACTOR_FOR_ASA", Integer.valueOf(DEF_MIN_SIZE_COFACTOR_FOR_ASA).toString()));
 
+			minSizeMetalCofactorForAsa = Integer.parseInt(p.getProperty("MIN_SIZE_METAL_COFACTOR_FOR_ASA", Integer.valueOf(DEF_MIN_SIZE_METAL_COFACTOR_FOR_ASA).toString()));
+
 			queryCoverageCutoff = Double.parseDouble(p.getProperty("QUERY_COVERAGE_CUTOFF", Double.valueOf(DEF_QUERY_COVERAGE_CUTOFF).toString()));
 			minNumSeqs = Integer.parseInt(p.getProperty("MIN_NUM_SEQUENCES", Integer.valueOf(DEF_MIN_NUM_SEQUENCES).toString()));
 			
@@ -848,14 +837,11 @@ public class EppicParams {
 			
 			homIdStep = Double.parseDouble(p.getProperty("HOM_ID_STEP", Double.valueOf(DEF_HOM_ID_STEP).toString()));
 			
-			pdb2uniprotIdThreshold = Double.parseDouble(p.getProperty("PDB2UNIPROT_ID_THRESHOLD", Double.valueOf(DEF_PDB2UNIPROT_ID_THRESHOLD).toString()));
-			pdb2uniprotQcovThreshold = Double.parseDouble(p.getProperty("PDB2UNIPROT_QCOV_THRESHOLD", Double.valueOf(DEF_PDB2UNIPROT_QCOV_THRESHOLD).toString()));
 			
 			allowChimeras = Boolean.parseBoolean(p.getProperty("ALLOW_CHIMERAS", Boolean.valueOf(DEF_ALLOW_CHIMERAS).toString()));
 			
 			usePdbCodeFromFile = Boolean.parseBoolean(p.getProperty("USE_PDB_CODE_FROM_FILE", Boolean.valueOf(DEF_USE_PDB_CODE_FROM_FILE).toString()));
 			
-			alnCacheDir		 = p.getProperty("ALN_CACHE_DIR", DEF_ALN_CACHE_DIR);
 			
 			useUniparc       = Boolean.parseBoolean(p.getProperty("USE_UNIPARC", Boolean.valueOf(DEF_USE_UNIPARC).toString()));
 			
@@ -899,10 +885,6 @@ public class EppicParams {
 		return mmseqsBin;
 	}
 
-	public File getClustaloBin() {
-		return clustaloBin;
-	}
-
 	public File getPymolExe() {
 		return pymolExe;
 	}
@@ -927,24 +909,12 @@ public class EppicParams {
 		return minQueryCovForIdenticalsRemoval;
 	}
 	
-	public double getPdb2uniprotIdThreshold() {
-		return pdb2uniprotIdThreshold;
-	}
-
-	public double getPdb2uniprotQcovThreshold() {
-		return pdb2uniprotQcovThreshold;
-	}
-	
 	public boolean isAllowChimeras() {
 		return allowChimeras;
 	}
 	
 	public boolean isUsePdbCodeFromFile() {
 		return usePdbCodeFromFile;
-	}
-
-	public String getAlnCacheDir() {
-		return alnCacheDir;
 	}
 
 	public String getBlastDbDir() {

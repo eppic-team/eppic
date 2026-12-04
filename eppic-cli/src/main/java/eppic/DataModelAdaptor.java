@@ -82,13 +82,15 @@ public class DataModelAdaptor {
 	private PdbInfoDB pdbInfo;
 
 	private List<InterfaceResidueFeaturesDB> interfFeatures;
+	private List<InterfaceContactsDB> interfContacts;
 
 	private EppicParams params;
 	
 	private RunParametersDB runParameters;
 	
 	// a temp map to hold the warnings per interface, used in order to eliminate duplicate warnings
-	private HashMap<Integer,HashSet<String>> interfId2Warnings;
+	// (several predictors can produce the same warning). Inner maps are keyed by warning text, in insertion order
+	private HashMap<Integer,LinkedHashMap<String,InterfaceWarningDB>> interfId2Warnings;
 	
 	// a map to convert between asym ids and chain ids so that we can match PDB biounits correctly
 	private HashMap<String,String> asymIds2chainIds;
@@ -103,7 +105,8 @@ public class DataModelAdaptor {
 	public DataModelAdaptor() {
 		pdbInfo = new PdbInfoDB();
 		interfFeatures = new ArrayList<>();
-		interfId2Warnings = new HashMap<Integer, HashSet<String>>();
+		interfContacts = new ArrayList<>();
+		interfId2Warnings = new HashMap<>();
 	}
 	
 	public PdbInfoDB getPdbInfo() {
@@ -112,6 +115,13 @@ public class DataModelAdaptor {
 
 	public List<InterfaceResidueFeaturesDB> getInterfFeatures() {
 		return interfFeatures;
+	}
+
+	/**
+	 * @return the contacts of the representative interface (the first member) of each interface cluster
+	 */
+	public List<InterfaceContactsDB> getInterfContacts() {
+		return interfContacts;
 	}
 
 	public void setChainOrigNames(Map<String, String> chainOrigNames) {
@@ -390,7 +400,7 @@ public class DataModelAdaptor {
 				iDBs.add(interfaceDB);				
 				interfaceDB.setInterfaceCluster(icDB);
 				
-				interfId2Warnings.put(interf.getId(),new HashSet<String>());
+				interfId2Warnings.put(interf.getId(),new LinkedHashMap<>());
 				
 				
 				// the contacts table
@@ -458,8 +468,11 @@ public class DataModelAdaptor {
 					}
 					
 				}); 
-				
-				
+
+				// the first member is the representative of the cluster: only it has its contacts stored
+				if (iDBs.size() == 1) {
+					interfContacts.add(createInterfaceContacts(interfaceDB));
+				}
 			}
 			
 			// setting isologous and infinite for cluster
@@ -1283,12 +1296,12 @@ public class DataModelAdaptor {
 			
 			if(gps.get(i).getWarnings() != null) {
 				
-				List<String> warnings = gps.get(i).getWarnings();
-				for(String warning: warnings) {
+				List<InterfaceWarningDB> warnings = gps.get(i).getWarnings();
+				for(InterfaceWarningDB warning: warnings) {
 					
-					// we first add warning to the temp HashSets in order to eliminate duplicates, 
-					// in the end we fill the InterfaceItemDBs by calling addInterfaceWarnings
-					interfId2Warnings.get(ii.getInterfaceId()).add(warning);
+					// we first add warning to the temp maps in order to eliminate duplicates, 
+					// in the end we fill the InterfaceItemDBs by calling setInterfaceWarnings
+					addInterfaceWarning(ii.getInterfaceId(), warning);
 				}
 			}
 
@@ -1328,14 +1341,13 @@ public class DataModelAdaptor {
 			// we first retrieved the corresponding chainClusterDB added in setPdbMetaData
 			ChainClusterDB chainClusterDB = pdbInfo.getChainCluster(cec.getRepresentativeChainCode());
 			
-			chainClusterDB.setHasUniProtRef(cec.hasQueryMatch());
+			// false also when the evolutionary analysis is done on the chain's own sequence with no UniProt reference
+			// (e.g. user jobs): then refUniProtId and taxons are null, but all other evolutionary data is set
+			chainClusterDB.setHasUniProtRef(cec.hasUniProtRef());
 			
 			List<UniProtRefWarningDB> queryWarningItemDBs = new ArrayList<UniProtRefWarningDB>();
-			for(String queryWarning : cec.getQueryWarnings()) {
-				
-				UniProtRefWarningDB queryWarningItemDB = new UniProtRefWarningDB();
+			for(UniProtRefWarningDB queryWarningItemDB : cec.getQueryWarnings()) {
 				queryWarningItemDB.setChainCluster(chainClusterDB);
-				queryWarningItemDB.setText(queryWarning);
 				queryWarningItemDBs.add(queryWarningItemDB);
 			}
 			
@@ -1344,7 +1356,9 @@ public class DataModelAdaptor {
 			if (cec.hasQueryMatch()) { //all other fields remain null otherwise
 				
 				chainClusterDB.setNumHomologs(cec.getNumHomologs());
-				chainClusterDB.setRefUniProtId(cec.getQuery().getUniId()); 
+				if (cec.hasUniProtRef()) {
+					chainClusterDB.setRefUniProtId(cec.getQuery().getUniId());
+				}
 				chainClusterDB.setFirstTaxon(cec.getQuery().getFirstTaxon());
 				chainClusterDB.setLastTaxon(cec.getQuery().getLastTaxon());
 				
@@ -1460,11 +1474,11 @@ public class DataModelAdaptor {
 			isCS.setCallReason(ecsp.getCallReason());
 			
 			if(ecsp.getWarnings() != null) {
-				List<String> warnings = ecsp.getWarnings();
-				for(String warning: warnings) {
-					// we first add warning to the temp HashSets in order to eliminate duplicates, 
-					// in the end we fill the InterfaceItemDBs by calling addInterfaceWarnings
-					interfId2Warnings.get(ii.getInterfaceId()).add(warning);
+				List<InterfaceWarningDB> warnings = ecsp.getWarnings();
+				for(InterfaceWarningDB warning: warnings) {
+					// we first add warning to the temp maps in order to eliminate duplicates, 
+					// in the end we fill the InterfaceItemDBs by calling setInterfaceWarnings
+					addInterfaceWarning(ii.getInterfaceId(), warning);
 				}
 			}
 
@@ -1488,11 +1502,11 @@ public class DataModelAdaptor {
 			isCR.setCallReason(ecrp.getCallReason());
 			
 			if(ecrp.getWarnings() != null) {
-				List<String> warnings = ecrp.getWarnings();
-				for(String warning: warnings) {
-					// we first add warning to the temp HashSets in order to eliminate duplicates, 
-					// in the end we fill the InterfaceItemDBs by calling addInterfaceWarnings
-					interfId2Warnings.get(ii.getInterfaceId()).add(warning);
+				List<InterfaceWarningDB> warnings = ecrp.getWarnings();
+				for(InterfaceWarningDB warning: warnings) {
+					// we first add warning to the temp maps in order to eliminate duplicates, 
+					// in the end we fill the InterfaceItemDBs by calling setInterfaceWarnings
+					addInterfaceWarning(ii.getInterfaceId(), warning);
 				}
 			}
 
@@ -1566,12 +1580,12 @@ public class DataModelAdaptor {
 			
 			if(cps.get(i).getWarnings() != null) {
 				
-				List<String> warnings = cps.get(i).getWarnings();
-				for(String warning: warnings) {
+				List<InterfaceWarningDB> warnings = cps.get(i).getWarnings();
+				for(InterfaceWarningDB warning: warnings) {
 					
-					// we first add warning to the temp HashSets in order to eliminate duplicates, 
-					// in the end we fill the InterfaceItemDBs by calling addInterfaceWarnings
-					interfId2Warnings.get(ii.getInterfaceId()).add(warning);
+					// we first add warning to the temp maps in order to eliminate duplicates, 
+					// in the end we fill the InterfaceItemDBs by calling setInterfaceWarnings
+					addInterfaceWarning(ii.getInterfaceId(), warning);
 				}
 			}
 		}
@@ -1598,12 +1612,27 @@ public class DataModelAdaptor {
 		}
 	}
 	
-	public void writeSerializedModelFiles(File pdbInfoFile, File interfFeaturesFile, File zipFile) throws EppicException {
+	/**
+	 * The contacts of the given interface as needed to compare interfaces: residue pairs only,
+	 * leaving out those with residues that are not in a SEQRES sequence
+	 */
+	private InterfaceContactsDB createInterfaceContacts(InterfaceDB interfaceDB) {
+		List<int[]> pairs = new ArrayList<>();
+		for (ContactDB contact : interfaceDB.getContacts()) {
+			if (contact.getFirstResNumber() < 1 || contact.getSecondResNumber() < 1) continue;
+			pairs.add(new int[] {contact.getFirstResNumber(), contact.getSecondResNumber()});
+		}
+		return new InterfaceContactsDB(pdbInfo.getEntryId(), interfaceDB.getInterfaceId(),
+				interfaceDB.getClusterId(), pairs.toArray(new int[0][]));
+	}
+
+	public void writeSerializedModelFiles(File pdbInfoFile, File interfFeaturesFile, File interfContactsFile, File zipFile) throws EppicException {
 		try {
 			ConfigurableMapper.getMapper().writeValue(pdbInfoFile, pdbInfo);
 			ConfigurableMapper.getMapper().writeValue(interfFeaturesFile, interfFeatures);
+			ConfigurableMapper.getMapper().writeValue(interfContactsFile, interfContacts);
 
-			List<File> srcFiles = Arrays.asList(pdbInfoFile, interfFeaturesFile);
+			List<File> srcFiles = Arrays.asList(pdbInfoFile, interfFeaturesFile, interfContactsFile);
 			FileOutputStream fos = new FileOutputStream(zipFile);
 			ZipOutputStream zipOut = new ZipOutputStream(fos);
 			for (File fileToZip : srcFiles) {
@@ -1627,7 +1656,12 @@ public class DataModelAdaptor {
 		}
 	}
 	
-	public void setResidueBurialDetails(StructureInterfaceList interfaces) {
+	/**
+	 * Stores the burial details of all residues of each interface.
+	 * @param interfaces the interfaces
+	 * @param cofactorBurial the residues buried by cofactors: they are not assigned to the surface region
+	 */
+	public void setResidueBurialDetails(StructureInterfaceList interfaces, CofactorBurial cofactorBurial) {
 		
 		boolean noseqres = false;
 		if (interfaces.size()>0) {
@@ -1652,12 +1686,12 @@ public class DataModelAdaptor {
 				continue;
 			}
 
-			interfFeatures.add(createInterfaceResidueFeatures(interf));
+			interfFeatures.add(createInterfaceResidueFeatures(interf, cofactorBurial));
 
 		}
 	}
 	
-	private InterfaceResidueFeaturesDB createInterfaceResidueFeatures(StructureInterface interf) {
+	private InterfaceResidueFeaturesDB createInterfaceResidueFeatures(StructureInterface interf, CofactorBurial cofactorBurial) {
 
 		InterfaceResidueFeaturesDB features = new InterfaceResidueFeaturesDB();
 
@@ -1669,18 +1703,21 @@ public class DataModelAdaptor {
 		features.setResBurials1(resBurials1);
 		features.setResBurials2(resBurials2);
 
-		addResBurials(InterfaceEvolContext.FIRST, resBurials1, interf);
-		addResBurials(InterfaceEvolContext.SECOND, resBurials2, interf);
+		addResBurials(InterfaceEvolContext.FIRST, resBurials1, interf, cofactorBurial);
+		addResBurials(InterfaceEvolContext.SECOND, resBurials2, interf, cofactorBurial);
 		return features;
 	}
 
-	private void addResBurials(int molecId, List<ResidueBurialDB> resBurials, StructureInterface interf) {
+	private void addResBurials(int molecId, List<ResidueBurialDB> resBurials, StructureInterface interf, CofactorBurial cofactorBurial) {
 		Chain chain;
-		if (molecId == InterfaceEvolContext.FIRST)
+		String molecChainName;
+		if (molecId == InterfaceEvolContext.FIRST) {
 			chain = interf.getParentChains().getFirst();
-		else if (molecId == InterfaceEvolContext.SECOND)
+			molecChainName = interf.getMoleculeIds().getFirst();
+		} else if (molecId == InterfaceEvolContext.SECOND) {
 			chain = interf.getParentChains().getSecond();
-		else
+			molecChainName = interf.getMoleculeIds().getSecond();
+		} else
 			throw new IllegalArgumentException("Molecule id " +molecId+" is invalid");
 
 		String repChainId = chain.getEntityInfo().getRepresentative().getName();
@@ -1723,8 +1760,10 @@ public class DataModelAdaptor {
 					assignment = ResidueBurialDB.CORE_GEOMETRY;
 				}
 
-				// residues not in interface but still with more ASA than minimum required are called surface
-			} else if (groupAsa.getAsaU()>params.getMinAsaForSurface()) {
+				// residues not in interface but still with more ASA than minimum required are called surface,
+				// unless they are buried by the chain's cofactors
+			} else if (groupAsa.getAsaU()>params.getMinAsaForSurface() &&
+					!cofactorBurial.isBuried(molecChainName, group.getResidueNumber())) {
 				assignment = ResidueBurialDB.SURFACE;
 			}
 
@@ -1745,6 +1784,15 @@ public class DataModelAdaptor {
 	}
 	
 	/**
+	 * Caches the given warning for the interface, unless a warning with the same text is already there
+	 * @param interfaceId the interface id
+	 * @param warning the warning
+	 */
+	private void addInterfaceWarning(int interfaceId, InterfaceWarningDB warning) {
+		interfId2Warnings.get(interfaceId).putIfAbsent(warning.getText(), warning);
+	}
+
+	/**
 	 * Add to the pdbInfo member the cached warnings interfId2Warnings, compiled in
 	 * {@link #setGeometryScores(List, List)}, {@link #setCombinedPredictors(List, List)}
 	 * and {@link #setEvolScores(InterfaceEvolContextList)}
@@ -1753,9 +1801,7 @@ public class DataModelAdaptor {
 		
 		for (InterfaceClusterDB ic:pdbInfo.getInterfaceClusters()) {
 			for (InterfaceDB ii:ic.getInterfaces()) {
-				for (String warning : interfId2Warnings.get(ii.getInterfaceId())) {
-					InterfaceWarningDB warningItem = new InterfaceWarningDB();
-					warningItem.setText(warning);
+				for (InterfaceWarningDB warningItem : interfId2Warnings.get(ii.getInterfaceId()).values()) {
 					warningItem.setInterfaceItem(ii);
 					ii.getInterfaceWarnings().add(warningItem);
 				}

@@ -65,6 +65,7 @@ public class Main {
 	
 	private Structure pdb;
 	private StructureInterfaceList interfaces;
+	private CofactorBurial cofactorBurial;
 	private ChainEvolContextList cecs;
 	private InterfaceEvolContextList iecList;
 	private List<GeometryPredictor> gps;
@@ -259,6 +260,16 @@ public class Main {
 		}
 		
 		
+		// NCS operators that aren't rotations would deform the chains they generate: nothing computed from them makes sense
+		List<String> invalidNcsOps = NcsOpsUtils.findInvalidNcsOps(pdb);
+		if (!invalidNcsOps.isEmpty()) {
+			for (String invalid : invalidNcsOps) {
+				LOGGER.error("Invalid {}", invalid);
+			}
+			throw new EppicException(null, invalidNcsOps.size() + " of the NCS operators (MTRIX or _struct_ncs_oper) of "
+					+ (params.getInFile()==null?params.getPdbCode():params.getInFile().getName()) + " are not valid rotations, the file is likely malformed. Can't continue", true);
+		}
+
 		// NCS operators that are redundant with crystallographic symmetry would result in overlapping chains when expanded
 		NcsOpsUtils.removeCrystallographicNcsOps(pdb);
 
@@ -364,6 +375,19 @@ public class Main {
 		interfaces.removeInterfacesBelowArea(EppicParams.MIN_INTERFACE_AREA_TO_KEEP);
 		
 		LOGGER.info("Interfaces calculated with "+params.getnSpherePointsASAcalc()+" sphere points.");
+
+		// the interface ASAs above don't include cofactors (non-polymer groups are not part of the
+		// interface molecules), so the residues they bury are calculated separately
+		LOGGER.info("Calculating residues buried by cofactors");
+		Set<String> interfChainNames = new TreeSet<>();
+		for (StructureInterface interf : interfaces) {
+			interfChainNames.add(interf.getMoleculeIds().getFirst());
+			interfChainNames.add(interf.getMoleculeIds().getSecond());
+		}
+		cofactorBurial = CofactorBurial.calculate(pdb, interfChainNames, chainOrigNames,
+				new CofactorFilter(params.getMinSizeCofactorForAsa(), params.getMinSizeMetalCofactorForAsa()),
+				params.getMinAsaForSurface(), params.getCAcutoffForZscore(),
+				params.getnSpherePointsASAcalc(), params.getNumThreads());
 
 		LOGGER.info("Calculating interface clusters");
 
@@ -541,7 +565,7 @@ public class Main {
 		// writing to the model: for the webui and csv output files
 		modelAdaptor.setInterfaces(interfaces); // this writes all interface geom info, including h-bonds, disulfides etc
 		modelAdaptor.setGeometryScores(gps, gcps);
-		modelAdaptor.setResidueBurialDetails(interfaces);
+		modelAdaptor.setResidueBurialDetails(interfaces, cofactorBurial);
 
 		return System.currentTimeMillis() - start;
 	}
@@ -822,6 +846,7 @@ public class Main {
 			modelAdaptor.writeSerializedModelFiles(
 					params.getOutputFile(EppicParams.SERIALIZED_PDBINFO_FILE_SUFFIX),
 					params.getOutputFile(EppicParams.SERIALIZED_INTERF_FEATURES_FILE_SUFFIX),
+					params.getOutputFile(EppicParams.SERIALIZED_INTERF_CONTACTS_FILE_SUFFIX),
 					params.getOutputFile(EppicParams.SERIALIZED_FILES_ZIP_SUFFIX)
 					);
 
@@ -845,7 +870,7 @@ public class Main {
 			// uploader is created per entry, but the mongo client behind it is a jvm-wide
 			// singleton, so this does not open a connection per entry
 			new DbUploader(params.getDbConfigFile())
-					.upload(modelAdaptor.getPdbInfo(), modelAdaptor.getInterfFeatures());
+					.upload(modelAdaptor.getPdbInfo(), modelAdaptor.getInterfFeatures(), modelAdaptor.getInterfContacts());
 		}
 
 		return System.currentTimeMillis() - start;
@@ -958,7 +983,7 @@ public class Main {
 
 		if (interfaces.size()==0) return System.currentTimeMillis() - start;
 
-		iecList = new InterfaceEvolContextList(interfaces, cecs);
+		iecList = new InterfaceEvolContextList(interfaces, cecs, cofactorBurial);
 		iecList.setUsePdbResSer(params.isUsePdbResSer());
 
 		writeStep("Scoring Interfaces");

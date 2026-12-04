@@ -3,7 +3,7 @@
 
 	<groupId>org.eppic-web</groupId>
 	<artifactId>eppic</artifactId>
-	<version>3.5.3-SNAPSHOT</version>
+	<version>3.5.9-SNAPSHOT</version>
 	<packaging>pom</packaging>
 
 	<modules>
@@ -30,9 +30,11 @@
 		<log4j.version>2.25.5</log4j.version>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<jgrapht.version>1.0.1</jgrapht.version>
-		<biojava.version>7.3.0</biojava.version>
+		<!-- Jersey 3, i.e. the jakarta.ws.rs namespace. Used by eppic-util (UniProt client) and eppic-rest -->
+		<jersey.version>3.1.12</jersey.version>
+		<biojava.version>7.4.0</biojava.version>
 		<!-- keep in sync with the jackson-databind that biojava brings in -->
-		<jackson.version>2.18.9</jackson.version>
+		<jackson.version>2.18.11</jackson.version>
 	</properties>
 
 	<build>

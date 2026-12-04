@@ -5,7 +5,6 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileReader;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.Serializable;
 import java.nio.file.Files;
@@ -30,9 +29,9 @@ import org.xml.sax.SAXException;
 
 import eppic.commons.sequence.AAAlphabet;
 import eppic.commons.sequence.AlignmentConstructionException;
-import eppic.commons.sequence.ClustaloRunner;
-import eppic.commons.sequence.FileFormatException;
 import eppic.commons.sequence.MultipleSequenceAlignment;
+import eppic.commons.sequence.QueryAnchoredAligner;
+import eppic.commons.sequence.SequenceClusterer;
 import eppic.commons.sequence.NoMatchFoundException;
 import eppic.commons.sequence.Sequence;
 import eppic.commons.sequence.UniProtConnection;
@@ -66,6 +65,17 @@ public class HomologList implements  Serializable {
 	
 	public static final int         CLUSTERING_ID = 90;
 	private static final double     CLUSTERING_COVERAGE = 0.99;
+	/**
+	 * The most work that clustering the homologs can be for doing it here, with
+	 * {@link SequenceClusterer}, instead of with mmseqs2: see {@link SequenceClusterer#estimateCost(List, double, double)}.
+	 * This much is some 8s for a thread at worst (at 10^8 cells per second, 16s on a CPU half as
+	 * fast), and usually a lot less, whilst mmseqs2 needs some 8s whatever the number of
+	 * sequences. As a guide, it is about 150 homologs for a protein of 300 residues, and about 75
+	 * for one of 600. In a sample of the clustering calls of a full production run (Nov 2026),
+	 * two thirds were under it, which would save some 17-20% of the total CLI runtime. Higher
+	 * limits save about as much on a fast CPU but get slower than mmseqs2 on a slow one.
+	 */
+	private static final long       MAX_COST_FOR_CLUSTERING_HERE = 1_000_000_000L;
 	
 	
 	private static final boolean 	DEBUG = false;
@@ -90,6 +100,10 @@ public class HomologList implements  Serializable {
 	private List<Double> entropies;					// entropies for each uniprot reference sequence position
 	
 	private boolean useUniparc;
+
+	// clusters the homologs when they are few. It is kept because it remembers the pairs of
+	// homologs that it has compared, and the homologs are clustered once per identity cutoff tried
+	private final SequenceClusterer sequenceClusterer = new SequenceClusterer(CLUSTERING_ID / 100.0, CLUSTERING_COVERAGE);
 	
 	
 	public HomologList(UnirefEntry ref) {
@@ -465,10 +479,7 @@ public class HomologList implements  Serializable {
 		
 		for(Homolog hom:subList) {
 			
-			String sequence = 
-					hom.getUnirefEntry().getSeq().
-						getInterval(new Interval(hom.getBlastHsp().getSubjectStart(),
-												 hom.getBlastHsp().getSubjectEnd())).getSeq();
+			String sequence = getHomologSequence(hom);
 			
 			pw.print(MultipleSequenceAlignment.FASTAHEADER_CHAR + hom.getIdentifier());
 			 
@@ -483,166 +494,45 @@ public class HomologList implements  Serializable {
 	}
 	
 	/**
-	 * Runs external program to align all protein sequences of homologs and the query sequence
-	 * returning a MultipleSequenceAlignment object
-	 * Two external programs are supported: t_coffee or clustalo. Only one of the two can be passed, 
-	 * the other one must be null, if both are null or both are set then an IllegalArgumentException is thrown
-	 * @param clustaloBin
-	 * @param nThreads number of CPU cores external program should use
-	 * @param alnCacheFile
-	 * @throws IOException 
+	 * Aligns the query sequence and all homologs of the filtered subset into a query-anchored
+	 * multiple sequence alignment, built from pairwise Smith-Waterman alignments of each homolog
+	 * to the query (see {@link QueryAnchoredAligner}). The homolog sequences used are the subject
+	 * regions of the sequence search hits.
+	 * @throws IOException if the alignment can't be built
 	 */
-	public void computeAlignment(File clustaloBin, int nThreads, File alnCacheFile) 
-			throws IOException, InterruptedException {
-				
-		// we have to catch the special case when there are no homologs at all, we then will set an "alignment" that contains just the query sequence
-		if (getSizeFilteredSubset()==0) {
+	public void computeAlignment() throws IOException {
 
-			String[] tags = { this.ref.getUniId() };
-			String[] seqs = { ref.getSeq().getInterval(refInterval).getSeq() };
-			try {
-				this.aln = new MultipleSequenceAlignment(tags,seqs);
-			} catch (AlignmentConstructionException e) {
-				throw new IOException(e);
-			}
-			LOGGER.info("No homologs to align: no need to compute alignment");
-			return;
-		}
-		
-		File alnFile = null;
-		boolean alnFromCache = false;
-		
-		if (alnCacheFile!=null && alnCacheFile.exists()) {
-			String uniprotVerFromCacheDir = readUniprotVer(alnCacheFile.getParent());
-			String uniprotVerFromBlast = this.uniprotVer; // this can be either actually from blast db dir (if blast was run) or read from blast cache dir
-			if (!uniprotVerFromBlast.equals(uniprotVerFromCacheDir)) {
-                LOGGER.warn("Uniprot version used for blast  ({}) does not match version in alignment cache dir {} ({})", uniprotVerFromBlast, alnCacheFile.getParent(), uniprotVerFromCacheDir);
-			}
-			
-			alnFile = alnCacheFile;
+		String queryTag = this.ref.getUniId();
+		String querySeq = ref.getSeq().getInterval(refInterval).getSeq();
 
-
-            LOGGER.warn("Reading alignment from cache file {}", alnCacheFile);
-			try {
-				this.aln = new MultipleSequenceAlignment(alnFile.getAbsolutePath(), MultipleSequenceAlignment.FASTAFORMAT);
-				
-				if (!checkAlnFromCache(true)) { 
-					LOGGER.warn("Alignment from cache file does not coindice with computed filtered list of homologs");
-					LOGGER.info("Will compute alignment");
-					alnFile = runAlignmentProgram(clustaloBin, nThreads);
-
-				} else {
-					alnFromCache = true;
-					LOGGER.info("Alignment from cache file coincides with computed filtered list of homologs. Won't recompute alignment");
-				}
-				
-				
-			} catch (FileFormatException|AlignmentConstructionException e) {
-				throw new IOException(e);
-			}
-			
-			
-		} else {
-			// no cache: we compute with external program
-			alnFile = runAlignmentProgram(clustaloBin, nThreads); 			
-			
-		}
-		
-		if (!alnFromCache) { 
-			// this can happen if 
-			// a) no cache file given, 
-			// b) cache file given but doesn't exist, 
-			// c) existing cache file given but with wrong content 
-			try {
-				this.aln = new MultipleSequenceAlignment(alnFile.getAbsolutePath(), MultipleSequenceAlignment.FASTAFORMAT);
-			} catch (FileFormatException|AlignmentConstructionException e) {
-				throw new IOException(e);
-			}
-
-			// in this branch alnFile is always the temp file the alignment program wrote (the
-			// cache file only gets here with alnFromCache true), and it has been read into aln now
-			if (!DEBUG) {
-				alnFile.delete();
-			}
-		}
-		
-
-		// if we did pass a cache file but it doesn't exist yet, we have computed the alignment. Now we need to write it to the given cache file
-		if (alnCacheFile!=null && !alnCacheFile.exists()) { 
-			try {
-				writeAlignmentToFile(alnCacheFile);
-                LOGGER.info("Writing alignment cache file {}", alnCacheFile);
-			} catch(FileNotFoundException e) {
-                LOGGER.warn("Couldn't write alignment cache file {}. Error: {}", alnCacheFile, e.getMessage());
-			}
+		List<String> tags = new ArrayList<>(subList.size());
+		List<String> seqs = new ArrayList<>(subList.size());
+		for (Homolog hom:subList) {
+			tags.add(hom.getIdentifier());
+			seqs.add(getHomologSequence(hom));
 		}
 
-	}
-	
-	private File runAlignmentProgram(File clustaloBin, int nThreads) 
-			throws InterruptedException, IOException {
-		
-		return runClustalo(clustaloBin, nThreads);
-		
-	}
-	
-	private File runClustalo(File clustaloBin, int nThreads) 
-			throws InterruptedException, IOException {
-		
-		File alnFile = File.createTempFile("homologs.",".aln");
-		File homologSeqsFile = File.createTempFile("homologs.", ".fa");
-
-		this.writeToFasta(homologSeqsFile, true);
-		
-		ClustaloRunner cor = new ClustaloRunner(clustaloBin);
-		cor.buildCmdLine(homologSeqsFile, alnFile, nThreads);
-        LOGGER.info("Running clustalo command: {}", cor.getCmdLine());
-		long start = System.nanoTime();		
-		cor.runClustalo();		
+		long start = System.nanoTime();
+		try {
+			this.aln = QueryAnchoredAligner.align(queryTag, querySeq, tags, seqs);
+		} catch (AlignmentConstructionException e) {
+			throw new IOException(e);
+		}
 		long end = System.nanoTime();
-        LOGGER.info("clustalo ran in {}s ({} threads)", (end - start) / 1000000000L, nThreads);
-		if (!DEBUG) { 
-			// note that if the run of clustalo throws an exception, the files stay behind.
-			// alnFile is the return value, so it is the caller that removes it once it is read
-			homologSeqsFile.delete();
-		}
-		return alnFile;
-	}
-	
-	private boolean checkAlnFromCache(boolean checkQuery) {
-		
-		int size = this.subList.size();
-		if (checkQuery) size+=1;
-		
-		// first we check the size
-		if (this.aln.getNumberOfSequences()!=size) {
-            LOGGER.info("Number of sequences in alignment from cache file is {} but the size of the computed filtered list of homologs is {}", this.aln.getNumberOfSequences(), size);
-			return false;
-		}
-		
-		// then the query tag is present
-		if (checkQuery) {
-			if (!this.aln.hasTag(this.ref.getUniId())) {
-                LOGGER.info("Query tag {} not present in alignment cache file", this.ref.getUniId());
-				return false;
-			}
-		}		
-		
-		// and finally that all other tags are present
-		for (Homolog hom:subList){
-			
-			String tag = hom.getIdentifier();
-			
-			if (!this.aln.hasTag(tag)) {
-                LOGGER.info("Tag {} not present in alignment cached file", tag);
-				return false;
-			}
 
-		}
-		
-		return true;
+		LOGGER.info("Aligned {} homologs to query {} in {} ms (alignment length {})", subList.size(), queryTag, (end - start) / 1000000L, aln.getAlignmentLength());
 	}
-	
+
+	/**
+	 * Returns the subject region of the sequence search hit of the given homolog
+	 * @param hom
+	 * @return
+	 */
+	private static String getHomologSequence(Homolog hom) {
+		return hom.getUnirefEntry().getSeq().
+				getInterval(new Interval(hom.getBlastHsp().getSubjectStart(), hom.getBlastHsp().getSubjectEnd())).getSeq();
+	}
+
 	/**
 	 * Returns the protein sequence alignment of query sequence and all homologs
 	 * @return
@@ -651,9 +541,6 @@ public class HomologList implements  Serializable {
 		return aln;
 	}
 	
-	public void writeAlignmentToFile(File alnFile) throws FileNotFoundException {
-		aln.writeFasta(new PrintStream(alnFile), 80, true);
-	}
  
 	/**
 	 * Creates a subset list of Homologs that have at least the required identities
@@ -724,6 +611,10 @@ public class HomologList implements  Serializable {
 	 * Note that the sequences used for clustering are the HSP matching regions only.
 	 * One representative is chosen from each cluster and the other
 	 * cluster members discarded.
+	 * The clustering is done with mmseqs2, except if the homologs are few: then it is done
+	 * here with {@link SequenceClusterer}, which for few sequences is a lot faster and gives
+	 * essentially the same clusters. In that case the representative of a cluster is the one
+	 * of its members that is first in the list, i.e. the closest to the query.
 	 * @param maxDesiredHomologs the maximum number of desired homologs
 	 * @param mmseqsBin the mmseqs2 executable
 	 * @param scratchDir dir under which mmseqs2 writes its output and temp files. Everything it
@@ -745,34 +636,28 @@ public class HomologList implements  Serializable {
 		
 		LOGGER.info("Proceeding to perform redundancy reduction for homologs of {} by clustering of sequences", ref.getUniId());
 				
-		File inputSeqFile = File.createTempFile(CLUSTERING_BASENAME,FASTA_SUFFIX);
-
-		writeToFasta(inputSeqFile, false);
-
-		// mmseqs by default does 504 hits per query. Thus 504 is the max possible number of sequences to cluster
-		// and max number of possible sequences if nothing is clustered
-
-		// a dir of its own per call: the scratch dir is shared by all chains and all inputs of the
-		// run, and a call that throws leaves its files behind (see MmseqsRunner), which would make
-		// mmseqs2 try to resume from them on the next call
-		// the scratch dir itself is only created up front when -p is given (see Main), so don't
-		// rely on that here
-		Files.createDirectories(scratchDir.toPath());
-		File clusteringDir = Files.createTempDirectory(scratchDir.toPath(), CLUSTERING_BASENAME).toFile();
-
-		long start = System.currentTimeMillis();
-		List<List<String>> clusters = MmseqsRunner.runMmseqsEasyCluster(mmseqsBin, inputSeqFile, new File(clusteringDir, "seqClustering"), CLUSTERING_ID, CLUSTERING_COVERAGE, numThreads);
-		long end = System.currentTimeMillis();
-		LOGGER.info("Ran mmseqs2 sequence clustering for redundancy reduction in {}s", ((end-start)/1000));
-
-		// MmseqsRunner removes the files it wrote in there, this takes care of the dir itself
-		if (!clusteringDir.delete()) {
-			LOGGER.warn("Could not remove mmseqs2 clustering dir {}", clusteringDir);
+		// the sequences to cluster are the HSP matching regions only, as in writeToFasta
+		List<String> ids = new ArrayList<>();
+		List<String> seqs = new ArrayList<>();
+		for (Homolog hom : subList) {
+			ids.add(hom.getIdentifier());
+			seqs.add(hom.getUnirefEntry().getSeq().getInterval(
+					new Interval(hom.getBlastHsp().getSubjectStart(), hom.getBlastHsp().getSubjectEnd())).getSeq());
 		}
 
-		if (!DEBUG) {
-			// note that if mmseqs throws an exception then this is not reached and the file stays behind
-			inputSeqFile.delete();
+		// With few homologs they are clustered here, comparing all to all. With many that would
+		// take too long and it is done with mmseqs2, which takes several seconds just to start
+		// but then scales well.
+		List<List<String>> clusters;
+		long cost = SequenceClusterer.estimateCost(seqs, CLUSTERING_ID / 100.0, CLUSTERING_COVERAGE);
+		if (cost <= MAX_COST_FOR_CLUSTERING_HERE) {
+			long start = System.currentTimeMillis();
+			clusters = sequenceClusterer.cluster(ids, seqs, numThreads);
+			long end = System.currentTimeMillis();
+			LOGGER.info("Clustered {} sequences for redundancy reduction by all to all alignment in {}ms", seqs.size(), end - start);
+		} else {
+			LOGGER.info("Too many sequences to cluster by all to all alignment ({} sequences, estimated cost {}): will use mmseqs2", seqs.size(), cost);
+			clusters = clusterWithMmseqs(mmseqsBin, scratchDir, numThreads);
 		}
 
 		LOGGER.info("Redundancy elimination at {}% identity resulted in {} clusters", CLUSTERING_ID, clusters.size());
@@ -804,6 +689,46 @@ public class HomologList implements  Serializable {
 
 	}
 	
+	/**
+	 * Clusters the sequences of the filtered subset of homologs with mmseqs2
+	 * @return the clusters, each a list of homolog identifiers of which the first is the representative
+	 */
+	private List<List<String>> clusterWithMmseqs(File mmseqsBin, File scratchDir, int numThreads)
+			throws IOException, InterruptedException, BlastException {
+
+		File inputSeqFile = File.createTempFile(CLUSTERING_BASENAME,FASTA_SUFFIX);
+
+		writeToFasta(inputSeqFile, false);
+
+		// mmseqs by default does 504 hits per query. Thus 504 is the max possible number of sequences to cluster
+		// and max number of possible sequences if nothing is clustered
+
+		// a dir of its own per call: the scratch dir is shared by all chains and all inputs of the
+		// run, and a call that throws leaves its files behind (see MmseqsRunner), which would make
+		// mmseqs2 try to resume from them on the next call
+		// the scratch dir itself is only created up front when -p is given (see Main), so don't
+		// rely on that here
+		Files.createDirectories(scratchDir.toPath());
+		File clusteringDir = Files.createTempDirectory(scratchDir.toPath(), CLUSTERING_BASENAME).toFile();
+
+		long start = System.currentTimeMillis();
+		List<List<String>> clusters = MmseqsRunner.runMmseqsEasyCluster(mmseqsBin, inputSeqFile, new File(clusteringDir, "seqClustering"), CLUSTERING_ID, CLUSTERING_COVERAGE, numThreads);
+		long end = System.currentTimeMillis();
+		LOGGER.info("Ran mmseqs2 sequence clustering for redundancy reduction in {}s", ((end-start)/1000));
+
+		// MmseqsRunner removes the files it wrote in there, this takes care of the dir itself
+		if (!clusteringDir.delete()) {
+			LOGGER.warn("Could not remove mmseqs2 clustering dir {}", clusteringDir);
+		}
+
+		if (!DEBUG) {
+			// note that if mmseqs throws an exception then this is not reached and the file stays behind
+			inputSeqFile.delete();
+		}
+
+		return clusters;
+	}
+
 	/**
 	 * Returns the number of homologs in the unfiltered list (not filtered)
 	 * @return

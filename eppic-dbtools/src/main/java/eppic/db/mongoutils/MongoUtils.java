@@ -13,8 +13,8 @@ import org.bson.conversions.Bson;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.persistence.Index;
-import javax.persistence.Table;
+import jakarta.persistence.Index;
+import jakarta.persistence.Table;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -222,11 +222,6 @@ public class MongoUtils {
             list.add(new Document(idFields.get(i), id.get(i)));
         }
         return new Document("$and", list);
-    }
-
-    public static boolean isCollectionEmpty(MongoDatabase mongoDb, Class<?> modelClass) {
-        long count = mongoDb.getCollection(getTableMetadataFromJpa(modelClass).name()).countDocuments();
-        return count == 0;
     }
 
     public static long remove(MongoDatabase mongoDb, String collectionName, String field, List<String> ids) {

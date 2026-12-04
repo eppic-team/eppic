@@ -8,8 +8,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import javax.persistence.NoResultException;
-import javax.ws.rs.WebApplicationException;
+import jakarta.persistence.NoResultException;
+import jakarta.ws.rs.WebApplicationException;
 
 /**
  * A custom exception mapper to intercept exceptions and set approppriate response codes and messages
