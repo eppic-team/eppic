@@ -41,6 +41,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import eppic.assembly.gui.LatticeGUIMustache;
+import eppic.assembly.xtal.XtalAssemblies;
+import eppic.assembly.xtal.XtalAssembly;
 import eppic.assembly.layout.LayoutUtils;
 import eppic.commons.util.FileTypeGuesser;
 import eppic.predictors.CombinedClusterPredictor;
@@ -71,7 +73,8 @@ public class Main {
 	private List<GeometryPredictor> gps;
 	private List<GeometryClusterPredictor> gcps;
 	
-	private CrystalAssemblies validAssemblies;
+	private XtalAssemblies validAssemblies;
+	private LatticeGraph3D latticeGraph3D;
 
 	private File stepsLogFile;
 	private int stepCount;
@@ -88,7 +91,7 @@ public class Main {
 	}
 
 	// needed for testing
-	protected CrystalAssemblies getCrystalAssemblies() {
+	protected XtalAssemblies getXtalAssemblies() {
 	    return validAssemblies;
     }
 
@@ -491,10 +494,20 @@ public class Main {
 
 		params.getProgressLog().println("Calculating possible assemblies...");
 
-		validAssemblies = new CrystalAssemblies(pdb, interfaces, params.isForceContractedAssemblyEnumeration());
+		// with evolutionary scoring, the cluster probabilities score the assemblies (and, later, prune the search)
+		Map<Integer, Double> clusterProbabilities = null;
+		if (params.isDoEvolScoring() && iecList != null && interfaces.size() > 0) {
+			clusterProbabilities = new HashMap<>();
+			for (StructureInterfaceCluster cluster : interfaces.getClusters(EppicParams.CLUSTERING_CONTACT_OVERLAP_SCORE_CUTOFF)) {
+				CombinedClusterPredictor ccp = iecList.getCombinedClusterPredictor(cluster.getId());
+				if (ccp != null) clusterProbabilities.put(cluster.getId(), ccp.getScore());
+			}
+		}
+
+		validAssemblies = new XtalAssemblies(pdb, interfaces.getList(), clusterProbabilities);
 
 		StringBuilder sb = new StringBuilder();
-		for (Assembly a: validAssemblies) {
+		for (XtalAssembly a: validAssemblies) {
 			sb.append(a.toString()).append(" ");
 		}
 		LOGGER.info("There are {} topologically possible assemblies: {}", validAssemblies.size(), sb.toString());
@@ -508,13 +521,7 @@ public class Main {
 
 		long start = System.currentTimeMillis();
 
-		if (params.isDoEvolScoring()) {
-			validAssemblies.setInterfaceEvolContextList(iecList);
-
-			validAssemblies.score();
-		}
-
-		modelAdaptor.setAssemblies(validAssemblies);
+		modelAdaptor.setAssemblies(validAssemblies, getLatticeGraph3D());
 
 		modelAdaptor.setPdbBioUnits(pdb.getPDBHeader().getBioAssemblies(), validAssemblies, pdb);
 
@@ -683,7 +690,7 @@ public class Main {
 			}
 				
 			// ASSEMBLY files
-			for (Assembly a:validAssemblies) {
+			for (XtalAssembly a:validAssemblies) {
 
 				// note that tempCoordsDir will only be different from outDir if -t option was specified (so that we can specify a fast in memory storage dir in precomputation)
 				File outputFile= params.getOutputFile(params.getTempCoordFilesDir(), EppicParams.ASSEMBLIES_COORD_FILES_SUFFIX+"." + a.getId() + EppicParams.MMCIF_FILE_EXTENSION);
@@ -723,7 +730,7 @@ public class Main {
 		long start = System.currentTimeMillis();
 
 		// should not happen, there should always be 1 assembly (the trivial no-interfaces engaged one)
-		if (validAssemblies.getUniqueAssemblies().size() == 0) return System.currentTimeMillis() - start;
+		if (validAssemblies.size() == 0) return System.currentTimeMillis() - start;
 
 		if (!params.isGenerateDiagrams()) return System.currentTimeMillis() - start;
 		
@@ -732,12 +739,12 @@ public class Main {
 		LOGGER.info("Generating Assembly Diagram files");
 
 		try {
-			LatticeGraph3D latticeGraph = new LatticeGraph3D(validAssemblies.getLatticeGraph());
+			LatticeGraph3D latticeGraph = getLatticeGraph3D();
 			GraphvizRunner runner = new GraphvizRunner(params.getGraphvizExe());
 			String fileFormat = "png";
 			
 
-			for (Assembly a:validAssemblies) {
+			for (XtalAssembly a:validAssemblies) {
 				
 				// Generate the png with the assembly diagram via invoking the dot executable
 
@@ -746,19 +753,7 @@ public class Main {
 				LOGGER.info("Writing diagram for assembly {} to {}",a.getId(),pngFile);
 					
 				// Filter down to this assembly
-				// TODO this is not going to work for contracted graphs: both clusterIds and interfaceids are wrong! see issue https://github.com/eppic-team/eppic/issues/148
-				SortedSet<Integer> clusterIds = GraphUtils.getDistinctInterfaceClusters(a.getAssemblyGraph().getSubgraph());
-				Set<Integer> interfaceIds = GraphUtils.getDistinctInterfaces(a.getAssemblyGraph().getSubgraph());
-				if (modelAdaptor.getPdbInfo().isNcsOpsPresent()) {
-					// we have to hack the interface list removing the redundant NCS interfaces. In model (and wui) they aren't present
-					Set<Integer> nonRedundantSet = new HashSet<>();
-					for (InterfaceClusterDB icdb : modelAdaptor.getPdbInfo().getInterfaceClusters()) {
-						for (InterfaceDB idb : icdb.getInterfaces()) {
-							nonRedundantSet.add(idb.getInterfaceId());
-						}
-					}
-					interfaceIds.removeIf( (Integer interfId) -> !nonRedundantSet.contains(interfId));
-				}
+				SortedSet<Integer> clusterIds = a.getClusterIds();
 				latticeGraph.filterEngagedClusters(clusterIds);
 					
 				LatticeGUIMustache guiThumb = new LatticeGUIMustache(LatticeGUIMustache.TEMPLATE_ASSEMBLY_DIAGRAM_THUMB, latticeGraph);
@@ -1050,6 +1045,16 @@ public class Main {
 		return System.currentTimeMillis() - start;
 	}
 
+	/**
+	 * @return the 3D lattice graph for display, built on first use
+	 */
+	private LatticeGraph3D getLatticeGraph3D() {
+		if (latticeGraph3D == null) {
+			latticeGraph3D = LatticeGraph3D.forDisplay(pdb, interfaces.getList());
+		}
+		return latticeGraph3D;
+	}
+
 	private void writeStep(String text) {
 		if (stepsLogFile==null) return;
 		try {
@@ -1100,9 +1105,6 @@ public class Main {
 			// 1 finding interfaces
 			findInterfTime = doFindInterfaces();
 					
-			// 2 find the assemblies
-			findAssembliesTime = doFindAssemblies();
-			
 			// TODO call doHBPlus when fixed
 			// try hbplus if executable is set, writes pdb files needed for it (which then are overwritten in doWritePdbFiles)
 			//doHBPlus();
@@ -1121,7 +1123,10 @@ public class Main {
 				
 			}
 			
-			// 6 score assemblies and predict most likely assembly
+			// 6 find the assemblies, scoring them with the cluster probabilities if there are any,
+			// and predict the most likely assembly
+			findAssembliesTime = doFindAssemblies();
+
 			assemblyScoringTime = doAssemblyScoring();
 			
 			// 7 write TSV files (only if not in -w) 	

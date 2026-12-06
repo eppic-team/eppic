@@ -109,6 +109,19 @@ public class LatticeGraph3D extends LatticeGraph<ChainVertex3D,InterfaceEdge3D> 
 //		otherVert = 
 //	}
 	/**
+	 * The 3D lattice graph used for display (assembly diagrams, graph data in the model), built
+	 * as the old enumeration did: one edge per interface and operator, duplicates removed.
+	 * @param structure the asymmetric unit, with crystallographic info
+	 * @param interfaces all interfaces of the crystal, with their clusters
+	 */
+	public static LatticeGraph3D forDisplay(Structure structure, List<StructureInterface> interfaces) {
+		LatticeGraph<ChainVertex, InterfaceEdge> lg = new LatticeGraph<>(structure, interfaces, ChainVertex.class,
+				InterfaceEdge.class);
+		lg.removeDuplicateEdges();
+		return new LatticeGraph3D(lg);
+	}
+
+	/**
 	 * Copy the other LatticeGraph. Recalculates all 3D position information
 	 * @param other
 	 */

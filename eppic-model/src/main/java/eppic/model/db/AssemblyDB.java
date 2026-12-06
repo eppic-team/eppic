@@ -36,6 +36,11 @@ public class AssemblyDB implements Serializable {
 
 	private String interfaceClusterIds;
 
+	/**
+	 * Whether the crystal splits into more than one kind of assembly in this assembly (e.g. A + BC)
+	 */
+	private boolean disjoint;
+
 	@JsonBackReference(value = "assemblies-ref")
 	private PdbInfoDB pdbInfo;
 
@@ -159,5 +164,13 @@ public class AssemblyDB implements Serializable {
 			sb.append(assemblyContents.get(i).getChainIds());
 		}
 		return sb.toString();
+	}
+
+	public boolean isDisjoint() {
+		return disjoint;
+	}
+
+	public void setDisjoint(boolean disjoint) {
+		this.disjoint = disjoint;
 	}
 }

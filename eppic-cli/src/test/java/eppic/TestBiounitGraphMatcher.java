@@ -47,7 +47,7 @@ public class TestBiounitGraphMatcher {
 
 	private static BiounitMatchResult matchGraph(Main m, int biounitId) {
 		Map<Integer, BioAssemblyInfo> bus = m.getStructure().getPDBHeader().getBioAssemblies();
-		return m.getDataModelAdaptor().matchBioUnitByGraph(bus.get(biounitId), m.getCrystalAssemblies());
+		return m.getDataModelAdaptor().matchBioUnitByGraph(bus.get(biounitId), m.getXtalAssemblies());
 	}
 
 	/**

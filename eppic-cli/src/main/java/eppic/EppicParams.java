@@ -286,9 +286,6 @@ public class EppicParams {
 	
 	private boolean filterByDomain;
 	
-	// an internal-only parameter, useful for testing
-	private boolean forceContractedAssemblyEnumeration;
-	
 	// some other fields
 	private File inFile;
 	
@@ -352,7 +349,6 @@ public class EppicParams {
 		this.baseName = null;
 		this.progressLog = System.out;
 		this.debug = false;
-		this.forceContractedAssemblyEnumeration = false; // should only be set to true for testing
 	}
 
 	public void checkConfigFileInput() throws EppicException {
@@ -922,12 +918,5 @@ public class EppicParams {
 		this.alphabet = alphabet;
 	}
 	
-	public boolean isForceContractedAssemblyEnumeration() {
-		return forceContractedAssemblyEnumeration;
-	}
-	
-	public void setForceContractedAssemblyEnumeration(boolean forceContractedAssemblyEnumeration) {
-		this.forceContractedAssemblyEnumeration = forceContractedAssemblyEnumeration;
-	}
 	
 }

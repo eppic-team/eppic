@@ -14,7 +14,7 @@ import javax.vecmath.Vector3d;
 import org.biojava.nbio.structure.xtal.CrystalCell;
 import org.jgrapht.UndirectedGraph;
 
-import eppic.assembly.Assembly;
+import eppic.assembly.LatticeGraph;
 import eppic.assembly.ChainVertex3D;
 import eppic.assembly.InterfaceEdge3D;
 
@@ -35,7 +35,7 @@ extends AbstractGraphLayout<V, E> {
 
 	@Override
 	public void projectLatticeGraph(UndirectedGraph<V, E> graph) {
-		Map<V, Point3i> placements = Assembly.positionVertices(graph);
+		Map<V, Point3i> placements = LatticeGraph.positionVertices(graph);
 		for(Entry<V, Point3i> entry : placements.entrySet()) {
 			V v = entry.getKey();
 

@@ -13,6 +13,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import eppic.assembly.*;
 import eppic.assembly.gui.InterfaceEdge3DSourced;
 import eppic.assembly.layout.LayoutUtils;
+import eppic.assembly.enumeration.EnumerationStats;
+import eppic.assembly.xtal.XtalAssemblies;
+import eppic.assembly.xtal.XtalAssembly;
 import eppic.db.mongoutils.ConfigurableMapper;
 import eppic.model.db.*;
 import org.biojava.nbio.structure.*;
@@ -97,7 +100,7 @@ public class DataModelAdaptor {
 	private Map<String, Matrix4d > chainNcsOps;
 
 	private BiounitGraphMatcher biounitGraphMatcher;
-	private CrystalAssemblies biounitGraphMatcherAssemblies;
+	private XtalAssemblies biounitGraphMatcherAssemblies;
 	
 	public DataModelAdaptor() {
 		pdbInfo = new PdbInfoDB();
@@ -529,14 +532,24 @@ public class DataModelAdaptor {
 		return -1;
 	}
 	
-	public void setAssemblies(CrystalAssemblies validAssemblies) {
-		
-		pdbInfo.setExhaustiveAssemblyEnumeration(validAssemblies.isExhaustiveEnumeration());
+	/**
+	 * Populate the data model with the assemblies, the enumeration stats and the unit cell assembly.
+	 * @param validAssemblies the assemblies
+	 * @param latticeGraph the 3D lattice graph for the graph data, see {@link LatticeGraph3D#forDisplay}
+	 */
+	public void setAssemblies(XtalAssemblies validAssemblies, LatticeGraph3D latticeGraph) {
 
-		// needed in setGraph (last step)
-		LatticeGraph3D latticeGraph = new LatticeGraph3D(validAssemblies.getLatticeGraph());
-		
-		for (Assembly validAssembly:validAssemblies) {
+		EnumerationStats stats = validAssemblies.getStats();
+		pdbInfo.setExhaustiveAssemblyEnumeration(stats.isExhaustive());
+		pdbInfo.setAssemblyEnumNumClusters(stats.getNumClusters());
+		pdbInfo.setAssemblyEnumNumClusterSets(stats.getNumValidClusterSets());
+		pdbInfo.setAssemblyEnumNumSplits(stats.getNumSplits());
+		pdbInfo.setAssemblyEnumTruncated(stats.isTruncated());
+		pdbInfo.setAssemblyEnumNumPrunedBranches(stats.getNumPrunedBranches());
+		pdbInfo.setAssemblyEnumPrunedProbability(Double.isNaN(stats.getPrunedProbabilityMass()) ?
+				SCORE_NOT_AVAILABLE : stats.getPrunedProbabilityMass());
+
+		for (XtalAssembly validAssembly:validAssemblies) {
 			setAssembly(validAssembly, latticeGraph);
 		}
 
@@ -545,7 +558,7 @@ public class DataModelAdaptor {
 		// note that in setPdbBioUnits() extra assemblies are added from PDB annotated ones whenever they don't match any of ours
 	}
 
-	private void setAssembly(Assembly validAssembly, LatticeGraph3D latticeGraph) {
+	private void setAssembly(XtalAssembly validAssembly, LatticeGraph3D latticeGraph) {
 		AssemblyDB assembly = new AssemblyDB();
 
 		assembly.setId(validAssembly.getId());
@@ -556,13 +569,15 @@ public class DataModelAdaptor {
 		// and would need to be added explicitly when adding external assembly predictions
 		assembly.setTopologicallyValid(true);
 
+		assembly.setDisjoint(validAssembly.isDisjoint());
+
 		// relations
 		assembly.setPdbInfo(pdbInfo);
 		pdbInfo.addAssembly(assembly);
 
 		Set<InterfaceClusterDB> interfaceClusters = new HashSet<>();
 
-		SortedSet<Integer> clusterIds = GraphUtils.getDistinctInterfaceClusters(validAssembly.getAssemblyGraph().getSubgraph());
+		SortedSet<Integer> clusterIds = validAssembly.getClusterIds();
 		for (int id: clusterIds) {
 			InterfaceClusterDB icDB = pdbInfo.getInterfaceCluster(id);
 			interfaceClusters.add(icDB);
@@ -595,8 +610,9 @@ public class DataModelAdaptor {
 		else
 			as.setCallName(validAssembly.getCall().getName());
 		as.setCallReason(validAssembly.getCallReason());
-		as.setScore(validAssembly.getScore());
-		as.setConfidence(validAssembly.getConfidence());
+		// NaN when not scored (no evolutionary scoring)
+		as.setScore(Double.isNaN(validAssembly.getScore()) ? SCORE_NOT_AVAILABLE : validAssembly.getScore());
+		as.setConfidence(Double.isNaN(validAssembly.getConfidence()) ? CONFIDENCE_NOT_AVAILABLE : validAssembly.getConfidence());
 		as.setAssembly(assembly);
 		assembly.addAssemblyScore(as);
 
@@ -650,7 +666,7 @@ public class DataModelAdaptor {
 	 * @param add2dLayout whether to add 2D layout data or not
      * @param assembly the assembly object, null if in unit cell assembly case (special assembly with id=0, containing the full unit cell)
 	 */
-	private void setGraph(SortedSet<Integer> clusterIds, AssemblyDB assemblyDB, LatticeGraph3D latticeGraph, boolean add2dLayout, Assembly assembly) {
+	private void setGraph(SortedSet<Integer> clusterIds, AssemblyDB assemblyDB, LatticeGraph3D latticeGraph, boolean add2dLayout, XtalAssembly assembly) {
 
 		List<GraphNodeDB> nodes = new ArrayList<>();
 		List<GraphEdgeDB> edges = new ArrayList<>();
@@ -669,10 +685,6 @@ public class DataModelAdaptor {
 			graph2D = LayoutUtils.getGraph2D(latticeGraph.getGraph(), LayoutUtils.getDefaultLayout2D(latticeGraph.getCrystalCell()));
 		}
 
-		Map<ChainVertex, Matrix4d> allOps = null;
-		if (assembly!=null) {
-            allOps = assembly.getStructurePacked();
-        }
 
 		// vertices
 		for (ChainVertex3D v : graph.vertexSet()) {
@@ -705,8 +717,8 @@ public class DataModelAdaptor {
 			nodeDB.setAssembly(assemblyDB);
 
 			// and finally the operator
-            if (allOps!=null) {
-                Matrix4d op = allOps.get(v);
+            if (assembly!=null) {
+                Matrix4d op = assembly.getPackedOperator(v.getChainId(), v.getOpId());
                 if (op == null) {
                     // this is a valid situation only one out of the many subgraphs is chosen for the laying out of the structure
                     LOGGER.debug("Operator is null for vertex {}.", v.toString());
@@ -734,7 +746,7 @@ public class DataModelAdaptor {
 
                     nodeDB.setIn3dStructure(true);
                 }
-            } else if (assembly==null) {
+            } else {
                 Matrix4d op = latticeGraph.getUnitCellTransformationOrthonormal(v.getChain().getName(), v.getOpId());
 
 				// important for entries with NCS, we need to compose the operator with the one used to create the expanded AU
@@ -757,9 +769,6 @@ public class DataModelAdaptor {
                 nodeDB.setTz(op.m23);
 
                 nodeDB.setIn3dStructure(true);
-
-            }  else {
-                LOGGER.error("Operators are null in assemblies=null case. Something is wrong. Please report a bug.");
             }
 
 			nodes.add(nodeDB);
@@ -892,7 +901,7 @@ public class DataModelAdaptor {
 	 * @param validAssemblies
 	 * @param pdb
 	 */
-	public void setPdbBioUnits(Map<Integer, BioAssemblyInfo> bioAssemblies, CrystalAssemblies validAssemblies, Structure pdb) {
+	public void setPdbBioUnits(Map<Integer, BioAssemblyInfo> bioAssemblies, XtalAssemblies validAssemblies, Structure pdb) {
 		
 		// see https://github.com/eppic-team/eppic/issues/139
 		
@@ -930,7 +939,7 @@ public class DataModelAdaptor {
 	 * @param validAssemblies
 	 * @param pdb
 	 */
-	private void setPdbBioUnit(int bioAssemblyNumber, BioAssemblyInfo bioAssembly, CrystalAssemblies validAssemblies, Structure pdb) {
+	private void setPdbBioUnit(int bioAssemblyNumber, BioAssemblyInfo bioAssembly, XtalAssemblies validAssemblies, Structure pdb) {
 
 		if (bioAssembly == null) {
 			LOGGER.info("No bio assembly annotation present, will not add bio assembly info to data model");
@@ -946,9 +955,9 @@ public class DataModelAdaptor {
 
 		Set<Integer> matchingClusterIds = match.getClusterIds();
 
-		Assembly pdbAssembly = validAssemblies.generateAssembly(matchingClusterIds);
+		String pdbAssemblyClusterIds = XtalAssemblies.toClusterIdsString(matchingClusterIds);
 
-		Assembly matchingAssembly = match.getAssembly();
+		XtalAssembly matchingAssembly = match.getAssembly();
 		AssemblyDB matchingAssemblyDB = null;
 		if (matchingAssembly!=null) {
 			for (AssemblyDB a:pdbInfo.getAssemblies()) {
@@ -993,7 +1002,7 @@ public class DataModelAdaptor {
 			
 		} else {
 			LOGGER.warn("PDB given assembly {} does not match any of the topologically valid assemblies.",
-					pdbAssembly.toString());
+					pdbAssemblyClusterIds);
 
 			// the assembly is not one of our valid assemblies, we'll have to insert an invalid assembly to the list
 			
@@ -1019,7 +1028,7 @@ public class DataModelAdaptor {
 			assembly.setInterfaceClusters(interfaceClustersDB);
 			
 			// other data
-			assembly.setInterfaceClusterIds(pdbAssembly.toString());
+			assembly.setInterfaceClusterIds(pdbAssemblyClusterIds);
 
 			if (match.getNumNodes() > 0) {
 				// we fill the contents with the biounit's size and with biojava's symmetry
@@ -1064,7 +1073,7 @@ public class DataModelAdaptor {
 	 * @param validAssemblies the valid assemblies
 	 * @return the result
 	 */
-	public BiounitMatchResult matchBioUnitByGraph(BioAssemblyInfo bioAssembly, CrystalAssemblies validAssemblies) {
+	public BiounitMatchResult matchBioUnitByGraph(BioAssemblyInfo bioAssembly, XtalAssemblies validAssemblies) {
 		if (biounitGraphMatcher == null || biounitGraphMatcherAssemblies != validAssemblies) {
 			int numThreads = params == null ? 1 : params.getNumThreads();
 			int minCofactorSize = params == null ? EppicParams.DEF_MIN_SIZE_COFACTOR_FOR_ASA : params.getMinSizeCofactorForAsa();

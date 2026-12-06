@@ -4,7 +4,7 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.TreeSet;
 
-import eppic.assembly.Assembly;
+import eppic.assembly.xtal.XtalAssembly;
 
 /**
  * The result of matching one PDB-annotated biological assembly to the valid assemblies
@@ -39,7 +39,7 @@ public class BiounitMatchResult {
 	}
 
 	private MatchType type;
-	private Assembly assembly;
+	private XtalAssembly assembly;
 	private Set<Integer> clusterIds;
 	private String reason;
 
@@ -52,7 +52,7 @@ public class BiounitMatchResult {
 	private String biounitStoichiometry;
 	private long timeMs;
 
-	public BiounitMatchResult(MatchType type, Assembly assembly, Set<Integer> clusterIds) {
+	public BiounitMatchResult(MatchType type, XtalAssembly assembly, Set<Integer> clusterIds) {
 		this.type = type;
 		this.assembly = assembly;
 		this.clusterIds = clusterIds == null ? Collections.emptySet() : new TreeSet<>(clusterIds);
@@ -71,7 +71,7 @@ public class BiounitMatchResult {
 	/**
 	 * @return the matching valid assembly, or null if no match
 	 */
-	public Assembly getAssembly() {
+	public XtalAssembly getAssembly() {
 		return assembly;
 	}
 

@@ -1,11 +1,11 @@
 package eppic.assembly.gui;
 
 import eppic.EppicParams;
-import eppic.assembly.Assembly;
-import eppic.assembly.CrystalAssemblies;
 import eppic.assembly.LatticeGraph3D;
 import eppic.assembly.TestLatticeGraph;
 import eppic.assembly.layout.LayoutUtils;
+import eppic.assembly.xtal.XtalAssemblies;
+import eppic.assembly.xtal.XtalAssembly;
 import org.biojava.nbio.structure.StructureException;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -20,11 +20,11 @@ public class TestAssemblyDiagramThumbMustache {
     public void testTemplatePopulatesCorrectly() throws StructureException, IOException {
 
         String pdbId = "1smt";
-        CrystalAssemblies ab = TestLatticeGraph.getCrystalAssemblies(pdbId);
+        XtalAssemblies ab = TestLatticeGraph.getXtalAssemblies(pdbId);
 
-        Assembly a = ab.getUniqueAssemblies().get(0);
+        XtalAssembly a = ab.getAssemblies().get(0);
 
-        LatticeGraph3D latticeGraph = new LatticeGraph3D(ab.getLatticeGraph());
+        LatticeGraph3D latticeGraph = LatticeGraph3D.forDisplay(ab.getStructure(), ab.getUnitCellGraph().getInterfaces().values().stream().collect(java.util.stream.Collectors.toList()));
 
         LatticeGUIMustache guiThumb = new LatticeGUIMustache(LatticeGUIMustache.TEMPLATE_ASSEMBLY_DIAGRAM_THUMB, latticeGraph);
         guiThumb.setLayout2D(LayoutUtils.getDefaultLayout2D(latticeGraph.getCrystalCell()));

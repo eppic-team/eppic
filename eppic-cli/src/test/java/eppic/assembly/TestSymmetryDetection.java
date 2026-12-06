@@ -1,120 +1,96 @@
 package eppic.assembly;
 
-import static org.junit.Assert.*;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.biojava.nbio.structure.StructureException;
-//import org.junit.Ignore;
 import org.junit.Test;
+
+import eppic.assembly.xtal.XtalAssemblies;
+import eppic.assembly.xtal.XtalAssembly;
 
 /**
  * Test for symmetry detection issues.
- * 
- * See https://github.com/eppic-team/eppic/issues/55 :the problem is that 
- * symmetry detection can't be done with counting multiplicity of edges only,
- * we need to find the size of the cycles
- * 
- * Also testing graph contraction and detection for heteromers 
- * 
+ *
+ * See https://github.com/eppic-team/eppic/issues/55 : symmetry detection can't be done
+ * by counting multiplicity of edges only.
+ *
+ * Also testing detection for heteromers
+ *
  * @author duarte_j
  *
  */
 public class TestSymmetryDetection {
 
-	// commented out because it is too slow, uncomment to also test this structure
-	//@Test
-	public void test3hbxD3Assembly() throws IOException, StructureException { 
-
-		// 3hbx {1,2,4} is D3
-		// e.g. 3hbx assembly {1,2,4} is a D3, but interface 4 is multiplicity 6
-
-		
-		CrystalAssemblies assemblies = TestLatticeGraph.getCrystalAssemblies("3hbx");
-		
-		for (Assembly a:assemblies) {
-			
-			if (a.toString().equals("{1,2,4}")) {
-				assertEquals("D3",a.getDescription().get(0).getSymmetry());
-			}
-		}
-		
-	}
-	
 	@Test
-	public void test1s3fD3Assembly() throws IOException, StructureException { 
-		
-		CrystalAssemblies assemblies = TestLatticeGraph.getCrystalAssemblies("1s3f");
-		
-		for (Assembly a:assemblies) {
-			
-			if (a.toString().equals("{1,2,4,5}")) {
-				assertEquals("D3",a.getDescription().get(0).getSymmetry());
-			}
-		}
-		
+	public void test3hbxD3Assembly() throws IOException, StructureException {
+		// 3hbx assembly {1,2,4} is a D3, but interface 4 is multiplicity 6
+		assertSymmetry("3hbx", "{1,2,4}", "D3");
 	}
-	
+
+	@Test
+	public void test1s3fD3Assembly() throws IOException, StructureException {
+		assertSymmetry("1s3f", "{1,2,4,5}", "D3");
+	}
+
 	@Test
 	public void test1j1jD4Assembly() throws IOException, StructureException {
-
-		CrystalAssemblies assemblies = TestLatticeGraph.getCrystalAssemblies("1j1j");
-
-		for (Assembly a:assemblies) {
-
-			if (a.toString().equals("{1,2}")) {
-				assertEquals("D4",a.getDescription().get(0).getSymmetry());
-			}
-		}
+		assertSymmetry("1j1j", "{1,2}", "D4");
 	}
 
 	@Test
 	public void test4hi5C4Assembly() throws IOException, StructureException {
-
 		// 4hi5, assembly {1,3}: a C4 assembly with cross-interfaces
-		
-		CrystalAssemblies assemblies = TestLatticeGraph.getCrystalAssemblies("4hi5");
-
-		for (Assembly a:assemblies) {
-
-			if (a.toString().equals("{1,3}")) {
-				assertEquals("C4",a.getDescription().get(0).getSymmetry());
-			}
-		}
+		assertSymmetry("4hi5", "{1,3}", "C4");
 	}
-	
+
 	@Test
 	public void test3r93D4HeteromericAssembly() throws IOException, StructureException {
-
-		// 3r93, heteromer with one entity a peptide: interfaces are tangled, graph contraction is needed
-		
-		CrystalAssemblies assemblies = TestLatticeGraph.getCrystalAssemblies("3r93");
-
-		for (Assembly a:assemblies) {
-
-			if (a.toString().equals("{1,2,3}")) {
-				assertEquals("D4",a.getDescription().get(0).getSymmetry());
-			}
-		}
+		// 3r93, heteromer with one entity a peptide: interfaces are tangled
+		assertSymmetry("3r93", "{1,2,4,7}", "D4");
 	}
-	
-	//@Ignore // this test takes extra long to run, 19s currently on my laptop
+
 	@Test
 	public void test1auyIcosahedralAssembly() throws IOException, StructureException {
-		
-		// 1auy is a viral capsid structure with ncs ops that we expand together with space group ops 
+		// 1auy is a T=3 viral capsid structure with ncs ops that we expand together with space group ops 
 		// to produce the full assembly. The largest assembly should be the full icosahedron
-		
-		CrystalAssemblies assemblies = TestLatticeGraph.getCrystalAssemblies("1auy");
+		XtalAssemblies assemblies = TestLatticeGraph.getXtalAssemblies("1auy");
+		// {}, {3} C2, {2} C3, {1} pentamers + hexamers, {1,2,3} the icosahedron
+		assertEquals(assemblies.getAssemblies().toString(), 5, assemblies.size());
 
-		// 4 assemblies including the icosahedral
-		assertEquals(4, assemblies.size());
+		// the icosahedron, as production's {2,3}: cluster 1 doesn't change the split, the largest
+		// set passing the equivalence filter is reported
+		XtalAssembly ico = find(assemblies, "{1,2,3}");
+		assertEquals(1, ico.getDescription().size());
+		assertEquals("I", ico.getDescription().get(0).getSymmetry());
+		assertEquals(180, ico.getDescription().get(0).getSize());
 
-		for (Assembly a:assemblies) {
+		// the quasi-equivalent contacts of cluster 1 split the capsid into 12 pentamers and 20
+		// hexamers: every chain has the same contacts, so it passes the equivalence filter (the
+		// old enumeration rejected it, for having different assemblies of the same entity)
+		XtalAssembly penthex = find(assemblies, "{1}");
+		assertTrue(penthex.isDisjoint());
+		Set<String> kinds = new HashSet<>();
+		for (AssemblyDescription d : penthex.getDescription()) kinds.add(d.getSize() + d.getSymmetry());
+		assertEquals(new HashSet<>(Arrays.asList("5C5", "6C6")), kinds);
+	}
 
-			if (a.toString().equals("{2,3}")) {
-				assertEquals("I",a.getDescription().get(0).getSymmetry());
-			}
+	private static void assertSymmetry(String pdbId, String clusterIds, String symmetry) throws IOException, StructureException {
+		XtalAssemblies assemblies = TestLatticeGraph.getXtalAssemblies(pdbId);
+		assertEquals(pdbId + " " + clusterIds, symmetry, find(assemblies, clusterIds).getDescription().get(0).getSymmetry());
+	}
+
+	private static XtalAssembly find(XtalAssemblies assemblies, String clusterIds) {
+		for (XtalAssembly a : assemblies) {
+			if (a.toString().equals(clusterIds)) return a;
 		}
+		fail("No assembly " + clusterIds + " among " + assemblies.getAssemblies());
+		return null;
 	}
 }

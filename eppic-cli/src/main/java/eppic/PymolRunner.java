@@ -11,12 +11,9 @@ import org.biojava.nbio.structure.Chain;
 import org.biojava.nbio.structure.Group;
 import org.biojava.nbio.structure.contact.StructureInterface;
 import org.biojava.nbio.structure.contact.StructureInterfaceList;
-import org.jgrapht.UndirectedGraph;
 
-import eppic.assembly.Assembly;
-import eppic.assembly.ChainVertex;
-import eppic.assembly.InterfaceEdge;
-import eppic.assembly.SubAssembly;
+import eppic.assembly.xtal.XtalAssembly;
+import eppic.assembly.xtal.XtalChainVertex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -168,7 +165,7 @@ public class PymolRunner {
 		queue(pymolScriptBuilder, pngFiles, deleteInput ? mmcifFile : null);
 	}
 
-	public void generateAssemblyPng(Assembly a, File mmcifFile, File outDir, String base) throws IOException, InterruptedException {
+	public void generateAssemblyPng(XtalAssembly a, File mmcifFile, File outDir, String base) throws IOException, InterruptedException {
 		queueAssemblyPng(a, mmcifFile, outDir, base, false);
 		flush();
 	}
@@ -184,7 +181,7 @@ public class PymolRunner {
 	 * @throws IOException if rendering the queued images fails
 	 * @throws InterruptedException
 	 */
-	public void queueAssemblyPng(Assembly a, File mmcifFile, File outDir, String base, boolean deleteInput)
+	public void queueAssemblyPng(XtalAssembly a, File mmcifFile, File outDir, String base, boolean deleteInput)
 	throws IOException, InterruptedException {
 
 		String molecName = getPymolMolecName(mmcifFile);
@@ -194,17 +191,11 @@ public class PymolRunner {
 		List<String> chains = new ArrayList<String>();
 		List<String> colors = new ArrayList<String>();
 
-		for (SubAssembly sub : a.getAssemblyGraph().getSubAssemblies()) {
-			//TODO we might need getFirstRelevantConnectedComponent(sto) instead, but we need the stoichiometry for that
-			UndirectedGraph<ChainVertex, InterfaceEdge> g = sub.getConnectedGraph();
-
-			// the same identifiers given in Assembly.writeToMmCifFile()
-			for (ChainVertex v:g.vertexSet()) {
-
-				String chain = v.getChainId()+"_"+v.getOpId();
-				chains.add(chain);
-				colors.add(MolViewersHelper.getHexChainColor(chain,false));
-			}
+		// the same identifiers given in XtalAssembly.writeToMmCifFile()
+		for (XtalChainVertex v : a.getPackedOperators().keySet()) {
+			String chain = v.getChainId()+"_"+v.getOperatorId();
+			chains.add(chain);
+			colors.add(MolViewersHelper.getHexChainColor(chain,false));
 		}
 
 		StringBuilder pymolScriptBuilder = new StringBuilder();

@@ -74,11 +74,44 @@ public class PdbInfoDB implements Serializable {
 	private boolean nonStandardCoordFrameConvention;
 	
 	/**
-	 * Whether the assemblies were exhaustively enumerated by finding ALL 
-	 * valid ones (true) or by reducing the search space heuristically via 
-	 * contraction of highest scoring heteromeric edges.
+	 * Whether every valid set of interface clusters was visited in the assembly enumeration:
+	 * not truncated and nothing pruned. Same as {@link #isAssemblyEnumTruncated()} false and
+	 * {@link #getAssemblyEnumNumPrunedBranches()} 0. Until EPPIC 3.5 it was false when the
+	 * enumeration contracted heteromeric edges to reduce the search space.
 	 */
 	private boolean exhaustiveAssemblyEnumeration;
+
+	/**
+	 * Number of interface clusters switched on and off in the assembly enumeration
+	 */
+	private int assemblyEnumNumClusters;
+
+	/**
+	 * Number of valid (finite) sets of interface clusters found in the assembly enumeration
+	 */
+	private long assemblyEnumNumClusterSets;
+
+	/**
+	 * Number of distinct splits of the crystal into finite assemblies found, before the
+	 * equivalence filter (those passing it are the reported assemblies)
+	 */
+	private int assemblyEnumNumSplits;
+
+	/**
+	 * Whether the assembly enumeration stopped at its limit of cluster sets
+	 */
+	private boolean assemblyEnumTruncated;
+
+	/**
+	 * Number of search branches cut by score in the assembly enumeration
+	 */
+	private long assemblyEnumNumPrunedBranches;
+
+	/**
+	 * Upper bound on the probability mass of the cluster sets skipped by score pruning,
+	 * -1 if not available (no cluster probabilities)
+	 */
+	private double assemblyEnumPrunedProbability;
 	
 	/**
 	 * The maximum number of clashes in any interface. Used for warnings in UI.
@@ -372,6 +405,54 @@ public class PdbInfoDB implements Serializable {
 
 	public void setExhaustiveAssemblyEnumeration(boolean exhaustiveAssemblyEnumeration) {
 		this.exhaustiveAssemblyEnumeration = exhaustiveAssemblyEnumeration;
+	}
+
+	public int getAssemblyEnumNumClusters() {
+		return assemblyEnumNumClusters;
+	}
+
+	public void setAssemblyEnumNumClusters(int assemblyEnumNumClusters) {
+		this.assemblyEnumNumClusters = assemblyEnumNumClusters;
+	}
+
+	public long getAssemblyEnumNumClusterSets() {
+		return assemblyEnumNumClusterSets;
+	}
+
+	public void setAssemblyEnumNumClusterSets(long assemblyEnumNumClusterSets) {
+		this.assemblyEnumNumClusterSets = assemblyEnumNumClusterSets;
+	}
+
+	public int getAssemblyEnumNumSplits() {
+		return assemblyEnumNumSplits;
+	}
+
+	public void setAssemblyEnumNumSplits(int assemblyEnumNumSplits) {
+		this.assemblyEnumNumSplits = assemblyEnumNumSplits;
+	}
+
+	public boolean isAssemblyEnumTruncated() {
+		return assemblyEnumTruncated;
+	}
+
+	public void setAssemblyEnumTruncated(boolean assemblyEnumTruncated) {
+		this.assemblyEnumTruncated = assemblyEnumTruncated;
+	}
+
+	public long getAssemblyEnumNumPrunedBranches() {
+		return assemblyEnumNumPrunedBranches;
+	}
+
+	public void setAssemblyEnumNumPrunedBranches(long assemblyEnumNumPrunedBranches) {
+		this.assemblyEnumNumPrunedBranches = assemblyEnumNumPrunedBranches;
+	}
+
+	public double getAssemblyEnumPrunedProbability() {
+		return assemblyEnumPrunedProbability;
+	}
+
+	public void setAssemblyEnumPrunedProbability(double assemblyEnumPrunedProbability) {
+		this.assemblyEnumPrunedProbability = assemblyEnumPrunedProbability;
 	}
 
 	/**

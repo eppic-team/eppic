@@ -1,7 +1,7 @@
 package eppic;
 
-import eppic.assembly.Assembly;
-import eppic.assembly.CrystalAssemblies;
+import eppic.assembly.xtal.XtalAssemblies;
+import eppic.assembly.xtal.XtalAssembly;
 import eppic.model.db.*;
 import org.biojava.nbio.structure.*;
 import org.biojava.nbio.structure.contact.StructureInterface;
@@ -30,8 +30,8 @@ public class TestAssemblyStructure {
     private static final File outDir = new File(TMPDIR, "eppicTestAssemblyStructure");
 
     /**
-     * Tests that applying operators extracted from {@link Assembly#getStructurePacked()} produces
-     * the same structures as output of {@link Assembly#writeToMmCifFile(File)}
+     * Tests that applying operators extracted from {@link XtalAssembly#getPackedOperators()} produces
+     * the same structures as output of {@link XtalXtalAssembly#writeToMmCifFile(File)}
      * @throws IOException
      */
     @Test
@@ -59,7 +59,7 @@ public class TestAssemblyStructure {
 
         m.run(params, false);
 
-        CrystalAssemblies validAssemblies = m.getCrystalAssemblies();
+        XtalAssemblies validAssemblies = m.getXtalAssemblies();
         PdbInfoDB pdbInfoDB = m.getDataModelAdaptor().getPdbInfo();
 
         // Important: we need to parse a-new the structure so that we make sure it does not have NCS ops expanded,
@@ -219,9 +219,9 @@ public class TestAssemblyStructure {
      * @return a map of assembly ids to parsed (from output files) structures
      * @throws IOException
      */
-    private Map<Integer, Structure> writeAssemblyStructFiles(CrystalAssemblies validAssemblies, String pdbId, File outDir) throws IOException {
+    private Map<Integer, Structure> writeAssemblyStructFiles(XtalAssemblies validAssemblies, String pdbId, File outDir) throws IOException {
         Map<Integer, Structure> structFromFiles = new HashMap<>();
-        for (Assembly a:validAssemblies) {
+        for (XtalAssembly a:validAssemblies) {
             File structFile = new File(outDir, pdbId+".assembly." +a.getId()+".cif.gz");
             structFile.deleteOnExit();
             a.writeToMmCifFile(structFile);
@@ -253,7 +253,7 @@ public class TestAssemblyStructure {
 
     /**
      * Tests that {@link CoordFilesAdaptor#getAssemblyCoordsMmcif(String, File, OutputStream, PdbInfoDB, int, boolean)} produces
-     * the same structures as output of {@link Assembly#writeToMmCifFile(File)}
+     * the same structures as output of {@link XtalXtalAssembly#writeToMmCifFile(File)}
      * @throws IOException
      */
     @Test
@@ -281,7 +281,7 @@ public class TestAssemblyStructure {
         m.run(params, false);
         Structure auStruct = m.getStructure();
 
-        CrystalAssemblies validAssemblies = m.getCrystalAssemblies();
+        XtalAssemblies validAssemblies = m.getXtalAssemblies();
         PdbInfoDB pdbInfoDB = m.getDataModelAdaptor().getPdbInfo();
 
         Map<Integer, Structure> structFromFiles = writeAssemblyStructFiles(validAssemblies, pdbId, outDir);
@@ -318,8 +318,8 @@ public class TestAssemblyStructure {
                 assertEquals(polyChainsFromFile.get(i).getName(), polyChainsFromAdaptor.get(i).getName());
             }
 
-            // in Assembly#writeToMmCifFile(File) we don't do non-polys since move to biojava 5, thus we
-            // can't test for that here unless we fix Assembly#writeToMmCifFile(File)
+            // in XtalAssembly#writeToMmCifFile(File) we don't do non-polys since move to biojava 5, thus we
+            // can't test for that here unless we fix XtalAssembly#writeToMmCifFile(File)
 //            assertEquals(structFromFile.getNonPolyChains().size(), structFromAdaptor.getNonPolyChains().size());
 //            List<Chain> nonPolyChainsFromFile = new ArrayList<>(structFromFile.getNonPolyChains());
 //            List<Chain> nonPolyChainsFromAdaptor = new ArrayList<>(structFromAdaptor.getNonPolyChains());
@@ -351,7 +351,7 @@ public class TestAssemblyStructure {
 
     /**
      * Tests that {@link CoordFilesAdaptor#getAssemblyCoordsMmcif(String, File, OutputStream, PdbInfoDB, int, boolean)} produces
-     * the same structures as output of {@link Assembly#writeToMmCifFile(File)}
+     * the same structures as output of {@link XtalXtalAssembly#writeToMmCifFile(File)}
      * @throws IOException
      */
     @Test

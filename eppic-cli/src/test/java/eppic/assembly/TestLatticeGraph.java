@@ -1,5 +1,15 @@
 package eppic.assembly;
 
+import java.util.HashSet;
+import java.util.Set;
+
+import eppic.assembly.enumeration.AssemblyEnumerator;
+import eppic.assembly.enumeration.AssemblySet;
+import eppic.assembly.xtal.UnitCellGraph;
+import eppic.assembly.xtal.XtalAssemblies;
+import eppic.assembly.xtal.XtalChainVertex;
+import eppic.assembly.xtal.XtalInterfaceEdge;
+
 import static org.junit.Assert.*;
 
 import java.io.BufferedReader;
@@ -75,21 +85,18 @@ public class TestLatticeGraph {
 	public void testCycleDetection1smt() throws IOException, StructureException {
 
 		// 1smt (P 1 21 1 with 1 entity and 2 molecules A,B)
-		CrystalAssemblies ab = getCrystalAssemblies("1smt");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("1smt");
 		
 		// cluster 1: isologous between A+B
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
-		assertTrue(a.getAssemblyGraph().getSubAssemblies().get(0).isAutomorphic());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		
 		// cluster 3: classic infinite A+A on screw axis
-		a = ab.generateAssembly(3);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
-		// the graph is automorphic (even though it is not valid)
-		assertTrue(a.getAssemblyGraph().getSubAssemblies().get(0).isAutomorphic());
+		a = ab.evaluate(ids(3));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 		
 	}
 	
@@ -98,13 +105,12 @@ public class TestLatticeGraph {
 
 		// 1r1z (P 1 with 1 entity and 4 molecules A,B,C,D)
 		// the crystal contains a "hidden" cycle, see issue https://github.com/eppic-team/eppic-science/issues/45
-		CrystalAssemblies ab = getCrystalAssemblies("1r1z");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("1r1z");
 		
 		// cluster 1: a C4 cycle
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
-		assertTrue(a.getAssemblyGraph().getSubAssemblies().get(0).isAutomorphic());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 	}
 	
@@ -112,19 +118,18 @@ public class TestLatticeGraph {
 	public void testCycleDetection1ble() throws IOException, StructureException {
 
 		// 1ble (P 43 3 2 with 1 entity and 1 molecule A): high symmetry with lots of in-cell translations
-		CrystalAssemblies ab = getCrystalAssemblies("1ble");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("1ble");
 		
 		// cluster 1: a C3 cycle
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
-		assertTrue(a.getAssemblyGraph().getSubAssemblies().get(0).isAutomorphic());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		
 		// cluster 3: isologous
-		a = ab.generateAssembly(3);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		a = ab.evaluate(ids(3));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 	}
 	
@@ -132,39 +137,34 @@ public class TestLatticeGraph {
 	public void testCycleDetection4mml() throws IOException, StructureException {
 
 		// 4mml (P 6 with 1 entity and 1 molecule A)
-		CrystalAssemblies ab = getCrystalAssemblies("4mml");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("4mml");
 		
 		// cluster 1: a C6 cycle
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
-		assertTrue(a.getAssemblyGraph().getSubAssemblies().get(0).isAutomorphic());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 2: isologous
-		a = ab.generateAssembly(2);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		a = ab.evaluate(ids(2));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 
 		// cluster 3: classic infinite
-		a = ab.generateAssembly(3);		
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
-		// the graph is automorphic (even though it is not valid)
-		assertTrue(a.getAssemblyGraph().getSubAssemblies().get(0).isAutomorphic());
+		a = ab.evaluate(ids(3));		
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 
 
 		// cluster 4: classic infinite
-		a = ab.generateAssembly(4);		
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
-		// the graph is automorphic (even though it is not valid)
-		assertTrue(a.getAssemblyGraph().getSubAssemblies().get(0).isAutomorphic());
+		a = ab.evaluate(ids(4));		
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 
 
 		// clusters 1+2: an open cycle
-		a = ab.generateAssembly(new int[]{1,2});		
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
+		a = ab.evaluate(ids(new int[]{1,2}));		
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 
 	}
 	
@@ -173,22 +173,22 @@ public class TestLatticeGraph {
 
 		// 4jf3 (P 3 with 1 entity and 2 molecules A,B): 
 		// A,B are related by a pseudo 2-fold screw (actually the lattice is really a P 63 lattice)
-		CrystalAssemblies ab = getCrystalAssemblies("4jf3");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("4jf3");
 		
 		// cluster 1: a C3 cycle
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 2: a pseudo 3-fold screw
-		a = ab.generateAssembly(2);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());		
+		a = ab.evaluate(ids(2));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));		
 		
 		// cluster 3: pseudo 2-fold screw
-		a = ab.generateAssembly(3);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
+		a = ab.evaluate(ids(3));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 		
 	}
 	
@@ -196,27 +196,27 @@ public class TestLatticeGraph {
 	public void testCycleDetection3vkx() throws IOException, StructureException {
 
 		// 3vkx (I 21 3 with 1 entity and 1 molecule A): high symmetry with lots of in-cell translations  
-		CrystalAssemblies ab = getCrystalAssemblies("3vkx");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("3vkx");
 		
 		// cluster 1: a C3 cycle
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 2: isologous
-		a = ab.generateAssembly(2);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());		
+		a = ab.evaluate(ids(2));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));		
 		
 		// cluster 3: isologous
-		a = ab.generateAssembly(3);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		a = ab.evaluate(ids(3));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 
 		// cluster 4: 3-fold screw, classic infinite
-		a = ab.generateAssembly(4);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
+		a = ab.evaluate(ids(4));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 
 	}
 	
@@ -224,32 +224,32 @@ public class TestLatticeGraph {
 	public void testCycleDetection3riq() throws IOException, StructureException {
 
 		// 3riq (I 21 3 with 1 entity and 1 molecule A): high symmetry with lots of in-cell translations  
-		CrystalAssemblies ab = getCrystalAssemblies("3riq");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("3riq");
 		
 		// cluster 1: a C3 cycle
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 2: isologous
-		a = ab.generateAssembly(2);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());		
+		a = ab.evaluate(ids(2));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));		
 		
 		// cluster 3: open cycle, classic infinite
-		a = ab.generateAssembly(3);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
+		a = ab.evaluate(ids(3));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 
 		// cluster 4: isologous
-		a = ab.generateAssembly(4);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		a = ab.evaluate(ids(4));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 5: pure fractional translation, classic infinite
-		a = ab.generateAssembly(5);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
+		a = ab.evaluate(ids(5));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 		
 
 	}
@@ -258,22 +258,22 @@ public class TestLatticeGraph {
 	public void testCycleDetection4b29() throws IOException, StructureException {
 
 		// 4b29 (I 21 3 with 1 entity and 1 molecule A): high symmetry with lots of in-cell translations  
-		CrystalAssemblies ab = getCrystalAssemblies("4b29");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("4b29");
 		
 		// cluster 1: isologous
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 2: closed C3 cycle
-		a = ab.generateAssembly(2);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());		
+		a = ab.evaluate(ids(2));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));		
 		
 		// cluster 3: open C3 cycle (classic infinite)
-		a = ab.generateAssembly(3);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());		
+		a = ab.evaluate(ids(3));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));		
 
 	}
 	
@@ -281,32 +281,32 @@ public class TestLatticeGraph {
 	public void testCycleDetection4nla() throws IOException, StructureException {
 
 		// 4nla (I 2 3 with 1 entity and 1 molecule A): high symmetry with lots of in-cell translations  
-		CrystalAssemblies ab = getCrystalAssemblies("4nla");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("4nla");
 		
 		// cluster 1: a C3 cycle
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 2: open 3 cycle
-		a = ab.generateAssembly(2);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());		
+		a = ab.evaluate(ids(2));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));		
 
 		// cluster 3: isologous
-		a = ab.generateAssembly(3);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		a = ab.evaluate(ids(3));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 
 		// cluster 4: isologous
-		a = ab.generateAssembly(4);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		a = ab.evaluate(ids(4));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 5: closed C3 cycle
-		a = ab.generateAssembly(5);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		a = ab.evaluate(ids(5));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 
 	}
@@ -316,27 +316,27 @@ public class TestLatticeGraph {
 
 		// 3iue (P 1 21 1 with 1 entity and 2 molecules A,B)
 		// see issue https://jira-bsse.ethz.ch/browse/CRK-121
-		CrystalAssemblies ab = getCrystalAssemblies("3iue");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("3iue");
 		
 		// cluster 1: isologous through NCS
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
 		
 		// cluster 2: isologous
-		a = ab.generateAssembly(2);
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());		
+		a = ab.evaluate(ids(2));
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));		
 		
 		// cluster 3: classic infinite
-		a = ab.generateAssembly(3);
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
+		a = ab.evaluate(ids(3));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 		
 		// clusters 1+2: open cycle
-		a = ab.generateAssembly(new int[]{1,2});
-		assertFalse(a.isValid());
-		assertFalse(a.isClosedSymmetry());
+		a = ab.evaluate(ids(new int[]{1,2}));
+		assertFalse(isValid(a));
+		assertFalse(isFinite(a));
 		
 
 	}
@@ -349,30 +349,30 @@ public class TestLatticeGraph {
 	@Test
 	public void testCycleDetection5t89() throws IOException, StructureException {
 		// see issue https://github.com/eppic-team/eppic/issues/175
-		CrystalAssemblies ab = getCrystalAssemblies("5t89");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("5t89");
 
-		Assembly a = ab.generateAssembly(1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
-		assertTrue(a.isIsomorphic());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
+		assertTrue(passesEquivalence(a));
 
-		a = ab.generateAssembly(3);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
-		assertTrue(a.isIsomorphic());
+		a = ab.evaluate(ids(3));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
+		assertTrue(passesEquivalence(a));
 
 		// interface clusters 1 and 3 are both isologous (and homomeric) but in different connected components in graph
 		int[] set1 = {1, 3};
-		a = ab.generateAssembly(set1);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
-		assertTrue(a.isIsomorphic());
+		a = ab.evaluate(ids(set1));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
+		assertTrue(passesEquivalence(a));
 		
 		int[] set2 = {1, 3, 5, 6};
-		a = ab.generateAssembly(set2);		
-		assertTrue(a.isValid());
-		assertTrue(a.isClosedSymmetry());
-		assertTrue(a.isIsomorphic());
+		a = ab.evaluate(ids(set2));		
+		assertTrue(isValid(a));
+		assertTrue(isFinite(a));
+		assertTrue(passesEquivalence(a));
 
 	}
 	
@@ -381,28 +381,28 @@ public class TestLatticeGraph {
 
 		// 1a99 
 		// see issue https://github.com/eppic-team/eppic-science/issues/14
-		CrystalAssemblies ab = getCrystalAssemblies("1a99");
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("1a99");
 		
 		// cluster 1: non-isomorphic (even if isologous!)
-		Assembly a = ab.generateAssembly(1);
-		assertTrue(a.isClosedSymmetry());
-		assertFalse(a.isValid());
-		assertFalse(a.isIsomorphic());
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(1));
+		assertTrue(isFinite(a));
+		assertFalse(isValid(a));
+		assertFalse(passesEquivalence(a));
 		
 		// cluster 2: non-isomorphic
-		a = ab.generateAssembly(2);
-		assertFalse(a.isValid());
-		assertFalse(a.isIsomorphic());		
+		a = ab.evaluate(ids(2));
+		assertFalse(isValid(a));
+		assertFalse(passesEquivalence(a));		
 		
 		// cluster 3: non-isomorphic
-		a = ab.generateAssembly(3);
-		assertFalse(a.isValid());
-		assertFalse(a.isIsomorphic());
+		a = ab.evaluate(ids(3));
+		assertFalse(isValid(a));
+		assertFalse(passesEquivalence(a));
 		
 		// cluster 4: non-isomorphic
-		a = ab.generateAssembly(4);
-		assertFalse(a.isValid());
-		assertFalse(a.isIsomorphic());
+		a = ab.evaluate(ids(4));
+		assertFalse(isValid(a));
+		assertFalse(passesEquivalence(a));
 		
 
 	}
@@ -417,9 +417,8 @@ public class TestLatticeGraph {
 		Structure s = getStructure("1qpi");
 		StructureInterfaceList interfaces = getAllInterfaces(s);
 
-		// the same way DataModelAdaptor.setAssemblies builds it
-		CrystalAssemblies assemblies = new CrystalAssemblies(s, interfaces);
-		LatticeGraph3D lg3d = new LatticeGraph3D(assemblies.getLatticeGraph());
+		// the same way Main builds it for DataModelAdaptor.setAssemblies
+		LatticeGraph3D lg3d = LatticeGraph3D.forDisplay(s, interfaces.getList());
 
 		assertFalse(lg3d.getGraph().edgeSet().isEmpty());
 		for (InterfaceEdge3D edge : lg3d.getGraph().edgeSet()) {
@@ -489,27 +488,51 @@ public class TestLatticeGraph {
 	
 
 	/**
-	 * Utility to facilitate testing of lattice graph related stuff: gets the CrystalAssemblies object for a given PDB id
-	 * @param pdbId
-	 * @return
-	 * @throws IOException
-	 * @throws StructureException
+	 * Utility to facilitate testing of lattice graph related stuff: an enumerator over the unit
+	 * cell graph of the given PDB id, to evaluate sets of clusters
 	 */
-	public static CrystalAssemblies getCrystalAssemblies(String pdbId) throws IOException, StructureException {
-		return getCrystalAssemblies(pdbId, false);
-	}
-	
-	public static CrystalAssemblies getCrystalAssemblies(String pdbId, boolean forceContracted) throws IOException, StructureException {
-		
+	public static AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> getEnumerator(String pdbId) throws IOException, StructureException {
 		Structure s = getStructure(pdbId);
-
 		StructureInterfaceList interfaces = getAllInterfaces(s);
-		
-		CrystalAssemblies crystalAssemblies = new CrystalAssemblies(s, interfaces, forceContracted);
-		
-		return crystalAssemblies; 
+		return new AssemblyEnumerator<>(UnitCellGraph.build(s, interfaces.getList()).getGraph());
 	}
-	
+
+	/**
+	 * Utility: the assemblies of the given PDB id, not scored
+	 */
+	public static XtalAssemblies getXtalAssemblies(String pdbId) throws IOException, StructureException {
+		Structure s = getStructure(pdbId);
+		StructureInterfaceList interfaces = getAllInterfaces(s);
+		return new XtalAssemblies(s, interfaces.getList(), null);
+	}
+
+	private static Set<Integer> ids(int... ids) {
+		Set<Integer> set = new HashSet<>();
+		for (int id : ids) set.add(id);
+		return set;
+	}
+
+	/**
+	 * Finite: closed symmetry, as the old enumeration called it
+	 */
+	private static boolean isFinite(AssemblySet<?, ?> a) {
+		return a != null;
+	}
+
+	/**
+	 * Same entity copies in the same interfaces: what the old enumeration called isomorphic
+	 */
+	private static boolean passesEquivalence(AssemblySet<?, ?> a) {
+		return a != null && a.passesEquivalenceFilter();
+	}
+
+	/**
+	 * A valid assembly: finite and passing the equivalence filter
+	 */
+	private static boolean isValid(AssemblySet<?, ?> a) {
+		return passesEquivalence(a);
+	}
+
 	public static Structure getStructure(String pdbId) throws IOException, StructureException {
 		AtomCache cache = new AtomCache();
 		FileParsingParameters params = new FileParsingParameters();

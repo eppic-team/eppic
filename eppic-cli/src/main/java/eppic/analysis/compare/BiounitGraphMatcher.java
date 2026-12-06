@@ -23,7 +23,7 @@ import org.biojava.nbio.structure.contact.StructureInterfaceList;
 import org.biojava.nbio.structure.quaternary.BioAssemblyInfo;
 import org.biojava.nbio.structure.quaternary.BiologicalAssemblyBuilder;
 import org.biojava.nbio.structure.quaternary.BiologicalAssemblyTransformation;
-import org.jgrapht.UndirectedGraph;
+import org.jgrapht.Graph;
 import org.jgrapht.alg.ConnectivityInspector;
 import org.jgrapht.alg.isomorphism.VF2GraphIsomorphismInspector;
 import org.jgrapht.alg.isomorphism.VF2SubgraphIsomorphismInspector;
@@ -32,12 +32,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import eppic.EppicParams;
-import eppic.assembly.Assembly;
-import eppic.assembly.ChainVertex;
-import eppic.assembly.CrystalAssemblies;
-import eppic.assembly.GraphUtils;
-import eppic.assembly.InterfaceEdge;
-import eppic.assembly.SubAssembly;
+import eppic.assembly.enumeration.AssemblyKind;
+import eppic.assembly.xtal.XtalAssemblies;
+import eppic.assembly.xtal.XtalAssembly;
+import eppic.assembly.xtal.XtalChainVertex;
+import eppic.assembly.xtal.XtalInterfaceEdge;
 import eppic.analysis.compare.BiounitMatchResult.MatchType;
 
 /**
@@ -78,7 +77,7 @@ public class BiounitGraphMatcher {
 	 */
 	private static final int ASA_SPHERE_POINTS = 100;
 
-	private final CrystalAssemblies validAssemblies;
+	private final XtalAssemblies validAssemblies;
 	private final Structure asymUnit;
 	private final int numThreads;
 	private final int minCofactorSize;
@@ -88,14 +87,14 @@ public class BiounitGraphMatcher {
 	private final Map<Integer, List<StructureInterface>> eppicClusters;
 
 	/** cache of the candidate sub-assembly graphs per assembly */
-	private final Map<Assembly, List<LabelledGraph>> subAssemblyGraphs;
+	private final Map<XtalAssembly, List<LabelledGraph>> subAssemblyGraphs;
 
 	/**
 	 * @param validAssemblies the EPPIC assemblies; its structure is used as the asymmetric unit to build biounits from
 	 * @param numThreads threads for ASA calculation
 	 * @param minCofactorSize the min cofactor size for ASA calculation, as in {@link EppicParams#getMinSizeCofactorForAsa()}
 	 */
-	public BiounitGraphMatcher(CrystalAssemblies validAssemblies, int numThreads, int minCofactorSize) {
+	public BiounitGraphMatcher(XtalAssemblies validAssemblies, int numThreads, int minCofactorSize) {
 		this.validAssemblies = validAssemblies;
 		this.asymUnit = validAssemblies.getStructure();
 		this.numThreads = numThreads;
@@ -103,10 +102,9 @@ public class BiounitGraphMatcher {
 		this.eppicClusters = new TreeMap<>();
 		this.subAssemblyGraphs = new HashMap<>();
 
-		Set<Integer> seenInterfaceIds = new HashSet<>();
-		for (InterfaceEdge e : validAssemblies.getLatticeGraph().getGraph().edgeSet()) {
-			if (e.getInterface() == null || !seenInterfaceIds.add(e.getInterfaceId())) continue;
-			eppicClusters.computeIfAbsent(e.getClusterId(), k -> new ArrayList<>()).add(e.getInterface());
+		for (StructureInterface interf : validAssemblies.getUnitCellGraph().getInterfaces().values()) {
+			if (interf.getCluster() == null) continue;
+			eppicClusters.computeIfAbsent(interf.getCluster().getId(), k -> new ArrayList<>()).add(interf);
 		}
 	}
 
@@ -204,7 +202,7 @@ public class BiounitGraphMatcher {
 		int numComponents = new ConnectivityInspector<>(buGraph).connectedSets().size();
 
 		Candidate best = null;
-		for (Assembly a : validAssemblies) {
+		for (XtalAssembly a : validAssemblies) {
 			Candidate c = evaluate(a, buGraph, numComponents, clusterIds);
 			if (c != null && (best == null || c.compareTo(best) < 0)) {
 				best = c;
@@ -234,9 +232,9 @@ public class BiounitGraphMatcher {
 	 * Evaluates whether the biounit graph matches the given assembly.
 	 * @return the candidate or null if it doesn't match
 	 */
-	private Candidate evaluate(Assembly a, LabelledGraph buGraph, int numComponents, Set<Integer> buClusterIds) {
+	private Candidate evaluate(XtalAssembly a, LabelledGraph buGraph, int numComponents, Set<Integer> buClusterIds) {
 
-		SortedSet<Integer> engaged = GraphUtils.getDistinctInterfaceClusters(a.getAssemblyGraph().getSubgraph());
+		SortedSet<Integer> engaged = a.getClusterIds();
 
 		// remove the edges not engaged in this assembly
 		LabelledGraph filtered = buGraph.copyWithEdges(l -> engaged.contains(l.label));
@@ -282,15 +280,14 @@ public class BiounitGraphMatcher {
 		return new Candidate(a, numRemoved, partial, extraEngaged.size());
 	}
 
-	private List<LabelledGraph> getSubAssemblyGraphs(Assembly a) {
+	private List<LabelledGraph> getSubAssemblyGraphs(XtalAssembly a) {
 		return subAssemblyGraphs.computeIfAbsent(a, k -> {
-			// sub-assemblies with identical signatures are assumed equivalent: keep one per signature
-			Map<Signature, LabelledGraph> unique = new LinkedHashMap<>();
-			for (SubAssembly sub : k.getAssemblyGraph().getSubAssemblies()) {
-				LabelledGraph g = LabelledGraph.fromSubAssembly(sub.getConnectedGraph());
-				unique.putIfAbsent(g.getSignature(), g);
+			// one graph per kind of assembly: kinds are distinct up to isomorphism
+			List<LabelledGraph> graphs = new ArrayList<>();
+			for (AssemblyKind<XtalChainVertex, XtalInterfaceEdge> kind : k.getKinds()) {
+				graphs.add(LabelledGraph.fromSubAssembly(kind.getExample().getGraph()));
 			}
-			return new ArrayList<>(unique.values());
+			return graphs;
 		});
 	}
 
@@ -368,12 +365,12 @@ public class BiounitGraphMatcher {
 	private static final Comparator<Link> LINK_COMPARATOR = Comparator.comparingInt(l -> l.label);
 
 	private static class Candidate implements Comparable<Candidate> {
-		final Assembly assembly;
+		final XtalAssembly assembly;
 		final int numRemoved;
 		final boolean partial;
 		final int numExtraEngaged;
 
-		Candidate(Assembly assembly, int numRemoved, boolean partial, int numExtraEngaged) {
+		Candidate(XtalAssembly assembly, int numRemoved, boolean partial, int numExtraEngaged) {
 			this.assembly = assembly;
 			this.numRemoved = numRemoved;
 			this.partial = partial;
@@ -479,14 +476,14 @@ public class BiounitGraphMatcher {
 			super(Link.class);
 		}
 
-		static LabelledGraph fromSubAssembly(UndirectedGraph<ChainVertex, InterfaceEdge> g) {
+		static LabelledGraph fromSubAssembly(Graph<XtalChainVertex, XtalInterfaceEdge> g) {
 			LabelledGraph lg = new LabelledGraph();
-			for (ChainVertex v : g.vertexSet()) {
-				lg.addVertex(new Node(v.getChainId() + "_" + v.getOpId(), v.getEntityId()));
+			for (XtalChainVertex v : g.vertexSet()) {
+				lg.addVertex(new Node(v.toString(), v.getEntityId()));
 			}
-			for (InterfaceEdge e : g.edgeSet()) {
-				Node n1 = lg.getNode(g.getEdgeSource(e).getChainId() + "_" + g.getEdgeSource(e).getOpId());
-				Node n2 = lg.getNode(g.getEdgeTarget(e).getChainId() + "_" + g.getEdgeTarget(e).getOpId());
+			for (XtalInterfaceEdge e : g.edgeSet()) {
+				Node n1 = lg.getNode(g.getEdgeSource(e).toString());
+				Node n2 = lg.getNode(g.getEdgeTarget(e).toString());
 				if (n1.equals(n2) || lg.containsEdge(n1, n2)) {
 					logger.debug("Skipping loop or multiple edge {} in sub-assembly graph", e);
 					continue;
