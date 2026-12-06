@@ -307,6 +307,86 @@ public class AssemblyEnumeratorTest {
 	}
 
 	/**
+	 * Split probability masses equal the brute-force sums over valid cluster sets, and with a
+	 * pruning policy the visited plus pruned mass covers the full mass.
+	 */
+	@Test
+	public void testProbabilityMassesAndPruning() {
+		Random rnd = new Random(99);
+		for (int trial = 0; trial < 300; trial++) {
+			TestLattice l = new TestLattice();
+			int n = 1 + rnd.nextInt(6);
+			List<Vertex> vs = new ArrayList<>();
+			for (int i = 0; i < n; i++) vs.add(l.v("C" + (i % 3), i / 3, 1 + rnd.nextInt(2)));
+			int k = 1 + rnd.nextInt(7);
+			Map<Integer, Double> probs = new HashMap<>();
+			for (int c = 1; c <= k; c++) {
+				probs.put(c, rnd.nextDouble());
+				int ne = 1 + rnd.nextInt(3);
+				for (int j = 0; j < ne; j++) {
+					Vertex u = vs.get(rnd.nextInt(n)), w = vs.get(rnd.nextInt(n));
+					int x = rnd.nextInt(3) - 1, y = rnd.nextInt(3) - 1, z = rnd.nextInt(3) - 1;
+					if (rnd.nextBoolean()) { x = 0; y = 0; z = 0; }
+					l.add(u, w, c, x, y, z, rnd.nextBoolean());
+				}
+			}
+			EnumerationResult<Vertex, Edge> r = run(l, new EnumerationOptions().setClusterProbabilities(probs));
+
+			Map<List<Integer>, Double> massBySplit = new HashMap<>();
+			double total = 0;
+			for (int mask = 0; mask < (1 << k); mask++) {
+				Set<Integer> set = new TreeSet<>();
+				double m = 1;
+				for (int c = 1; c <= k; c++) {
+					boolean on = (mask & (1 << (c - 1))) != 0;
+					if (on) set.add(c);
+					m *= on ? probs.get(c) : 1 - probs.get(c);
+				}
+				List<Integer> split = bruteSplit(l, vs, set, 0);
+				if (split == null) continue;
+				massBySplit.merge(split, m, Double::sum);
+				total += m;
+			}
+			assertEquals("trial " + trial, total, r.getStats().getEnumeratedProbabilityMass(), 1e-9);
+			List<Double> expected = new ArrayList<>(massBySplit.values());
+			List<Double> found = new ArrayList<>();
+			for (AssemblySet<Vertex, Edge> s : r.getAssemblySets()) found.add(s.getProbabilityMass());
+			expected.sort(null);
+			found.sort(null);
+			assertEquals("trial " + trial, expected.size(), found.size());
+			for (int i = 0; i < expected.size(); i++) assertEquals("trial " + trial, expected.get(i), found.get(i), 1e-9);
+
+			// prune branches below a threshold
+			double threshold = 0.05;
+			EnumerationResult<Vertex, Edge> p = run(l, new EnumerationOptions().setClusterProbabilities(probs)
+					.setPruningPolicy((branchMass, best) -> branchMass < threshold));
+			EnumerationStats st = p.getStats();
+			assertTrue(st.getEnumeratedProbabilityMass() <= total + 1e-12);
+			assertTrue(st.getEnumeratedProbabilityMass() + st.getPrunedProbabilityMass() >= total - 1e-12);
+			assertEquals(st.getNumPrunedBranches() == 0, st.isExhaustive());
+			if (st.getNumPrunedBranches() == 0) assertEquals(r.getNumValidClusterSets(), p.getNumValidClusterSets());
+		}
+	}
+
+	@Test
+	public void testDisjointFlag() {
+		TestLattice l = new TestLattice();
+		Vertex a0 = l.v("A", 0, 1), a1 = l.v("A", 1, 1);
+		l.v("B", 0, 2);
+		l.v("B", 1, 2);
+		l.iso(a0, a1, 1, 0, 0, 0);
+		EnumerationResult<Vertex, Edge> r = run(l);
+		assertTrue(setWith(r).isDisjoint()); // A and B monomers
+		assertTrue(setWith(r, 1).isDisjoint()); // A2 + B
+		TestLattice h = new TestLattice();
+		Vertex b0 = h.v("A", 0, 1), b1 = h.v("A", 1, 1);
+		h.iso(b0, b1, 1, 0, 0, 0);
+		r = run(h);
+		assertFalse(setWith(r).isDisjoint());
+		assertFalse(setWith(r, 1).isDisjoint());
+	}
+
+	/**
 	 * Brute force: place nodes by BFS over the engaged edges.
 	 * @return a split key (per node: anchor and relative offset), or null if infinite or a constraint fails
 	 */

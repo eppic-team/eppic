@@ -1,7 +1,10 @@
 package eppic.assembly.enumeration;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.SortedSet;
 
 /**
@@ -21,10 +24,15 @@ public class AssemblySet<V extends ChainVertex, E extends InterfaceEdge> {
 	private final List<SortedSet<Integer>> allClusterSets;
 	private final List<Assembly<V, E>> assemblies;
 	private final List<AssemblyKind<V, E>> kinds;
+	private final List<Assembly<V, E>> passingAssemblies;
+	private final List<AssemblyKind<V, E>> passingKinds;
+	private final double probabilityMass;
+	private final double passingProbabilityMass;
 
 	AssemblySet(SortedSet<Integer> engagedClusters, boolean passesEquivalenceFilter,
 			SortedSet<Integer> largestPassingClusters, int numClusterSets, List<SortedSet<Integer>> allClusterSets,
-			List<Assembly<V, E>> assemblies, List<AssemblyKind<V, E>> kinds) {
+			List<Assembly<V, E>> assemblies, List<Assembly<V, E>> passingAssemblies, double probabilityMass,
+			double passingProbabilityMass) {
 		this.engagedClusters = Collections.unmodifiableSortedSet(engagedClusters);
 		this.passesEquivalenceFilter = passesEquivalenceFilter;
 		this.largestPassingClusters = largestPassingClusters == null ? null
@@ -32,7 +40,66 @@ public class AssemblySet<V extends ChainVertex, E extends InterfaceEdge> {
 		this.numClusterSets = numClusterSets;
 		this.allClusterSets = allClusterSets == null ? null : Collections.unmodifiableList(allClusterSets);
 		this.assemblies = Collections.unmodifiableList(assemblies);
-		this.kinds = Collections.unmodifiableList(kinds);
+		this.kinds = groupIntoKinds(assemblies);
+		if (passingAssemblies == null) {
+			this.passingAssemblies = null;
+			this.passingKinds = null;
+		} else if (passingAssemblies == assemblies) {
+			this.passingAssemblies = this.assemblies;
+			this.passingKinds = this.kinds;
+		} else {
+			this.passingAssemblies = Collections.unmodifiableList(passingAssemblies);
+			this.passingKinds = groupIntoKinds(passingAssemblies);
+		}
+		this.probabilityMass = probabilityMass;
+		this.passingProbabilityMass = passingProbabilityMass;
+	}
+
+	private static <V extends ChainVertex, E extends InterfaceEdge> List<AssemblyKind<V, E>> groupIntoKinds(
+			List<Assembly<V, E>> assemblies) {
+		Map<String, List<Assembly<V, E>>> byForm = new LinkedHashMap<>();
+		for (Assembly<V, E> a : assemblies) byForm.computeIfAbsent(a.getCanonicalForm(), f -> new ArrayList<>()).add(a);
+		List<AssemblyKind<V, E>> kinds = new ArrayList<>();
+		for (List<Assembly<V, E>> l : byForm.values()) kinds.add(new AssemblyKind<>(l));
+		return Collections.unmodifiableList(kinds);
+	}
+
+	/**
+	 * @return the assemblies with the edges of {@link #getLargestPassingClusters()}, or null if
+	 * no cluster set of this split passes the equivalence filter
+	 */
+	public List<Assembly<V, E>> getPassingAssemblies() {
+		return passingAssemblies;
+	}
+
+	/**
+	 * @return the kinds of {@link #getPassingAssemblies()}, or null
+	 */
+	public List<AssemblyKind<V, E>> getPassingKinds() {
+		return passingKinds;
+	}
+
+	/**
+	 * @return summed probability of all valid cluster sets giving this split, NaN without
+	 * cluster probabilities. With pruning, only of the sets visited.
+	 */
+	public double getProbabilityMass() {
+		return probabilityMass;
+	}
+
+	/**
+	 * @return summed probability of the cluster sets giving this split that pass the
+	 * equivalence filter, NaN without cluster probabilities
+	 */
+	public double getPassingProbabilityMass() {
+		return passingProbabilityMass;
+	}
+
+	/**
+	 * @return true if the crystal splits into more than one kind of assembly (e.g. A + BC)
+	 */
+	public boolean isDisjoint() {
+		return kinds.size() > 1;
 	}
 
 	/**

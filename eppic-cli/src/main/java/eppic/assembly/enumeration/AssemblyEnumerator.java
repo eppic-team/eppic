@@ -57,11 +57,17 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 	private final List<List<E>> clusterEdgeObjects;
 	/** per cluster position: (node, code) pairs for the equivalence filter */
 	private final int[][] clusterSides;
+	/** per cluster position: probability of being biologically relevant, or null without probabilities */
+	private final double[] prob;
 
 	// search state
 	private OffsetUnionFind uf;
 	private long numValid;
 	private boolean truncated;
+	private long numPruned;
+	private double prunedMass;
+	private double enumeratedMass;
+	private double bestSplitMass;
 	private Map<PartitionKey, PartitionGroup> groups;
 
 	public AssemblyEnumerator(Graph<V, E> lattice) {
@@ -121,6 +127,17 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 			clusterEdges[c] = arr;
 			clusterSides[c] = sides;
 		}
+
+		Map<Integer, Double> probs = options.getClusterProbabilities();
+		if (probs == null) {
+			prob = null;
+			if (options.getPruningPolicy() != null) {
+				throw new IllegalArgumentException("A pruning policy needs cluster probabilities");
+			}
+		} else {
+			prob = new double[k];
+			for (int c = 0; c < k; c++) prob[c] = probs.getOrDefault(clusterIds.get(c), 0.5);
+		}
 	}
 
 	/**
@@ -130,13 +147,19 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 		uf = new OffsetUnionFind(nodeEntity, entities.size());
 		numValid = 0;
 		truncated = false;
+		numPruned = 0;
+		prunedMass = prob == null ? Double.NaN : 0;
+		enumeratedMass = prob == null ? Double.NaN : 0;
+		bestSplitMass = 0;
 		groups = new LinkedHashMap<>();
 
-		search(0, new BitSet());
+		search(0, new BitSet(), 1.0);
 
 		List<AssemblySet<V, E>> sets = new ArrayList<>();
 		for (PartitionGroup g : groups.values()) sets.add(buildAssemblySet(g));
-		return new EnumerationResult<>(sets, numValid, truncated, clusterIds);
+		EnumerationStats stats = new EnumerationStats(clusterIds.size(), numValid, sets.size(), truncated, numPruned,
+				prunedMass, enumeratedMass);
+		return new EnumerationResult<>(sets, stats, clusterIds);
 	}
 
 	/**
@@ -158,25 +181,52 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 		}
 		PartitionGroup g = new PartitionGroup(currentPartition());
 		g.count = 1;
+		g.mass = setMass(set);
+		g.passingMass = 0;
 		g.largest = set;
 		g.largestPasses = passesEquivalence(set);
 		g.largestPassing = g.largestPasses ? set : null;
+		if (g.largestPasses) g.passingMass = g.mass;
 		g.all.add(set);
 		return buildAssemblySet(g);
 	}
 
-	private void search(int next, BitSet current) {
-		if (!record(current)) return;
+	/**
+	 * @param prefix with probabilities: product of p over the clusters in current and of
+	 * (1 - p) over the clusters before next that are not in current. It is also the total
+	 * mass of all sets in this branch (current plus any clusters from next on).
+	 */
+	private void search(int next, BitSet current, double prefix) {
+		if (!record(current, prefix, next)) return;
+		double running = prefix;
 		for (int c = next; c < clusterIds.size(); c++) {
+			double childPrefix = prob == null ? 1.0 : running * prob[c];
+			if (prob != null) running *= 1 - prob[c];
+			PruningPolicy policy = options.getPruningPolicy();
+			if (policy != null && policy.prune(childPrefix, bestSplitMass)) {
+				numPruned++;
+				prunedMass += childPrefix;
+				continue;
+			}
 			int mark = uf.mark();
 			if (engage(c)) {
 				current.set(c);
-				search(c + 1, current);
+				search(c + 1, current, childPrefix);
 				current.clear(c);
 			}
 			uf.rollback(mark);
 			if (truncated) return;
 		}
+	}
+
+	/**
+	 * @return product of p over the set and (1 - p) over the other clusters, NaN without probabilities
+	 */
+	private double setMass(BitSet set) {
+		if (prob == null) return Double.NaN;
+		double m = 1;
+		for (int c = 0; c < prob.length; c++) m *= set.get(c) ? prob[c] : 1 - prob[c];
+		return m;
 	}
 
 	/**
@@ -203,7 +253,7 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 	 * Record the current valid set.
 	 * @return false if the search must stop
 	 */
-	private boolean record(BitSet current) {
+	private boolean record(BitSet current, double prefix, int next) {
 		if (options.getMaxClusterSets() > 0 && numValid >= options.getMaxClusterSets()) {
 			truncated = true;
 			return false;
@@ -214,6 +264,15 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 		boolean passes = passesEquivalence(current);
 		BitSet copy = (BitSet) current.clone();
 		g.count++;
+		if (prob != null) {
+			// clusters from next on are all off for this set
+			double m = prefix;
+			for (int c = next; c < prob.length; c++) m *= 1 - prob[c];
+			g.mass += m;
+			if (passes) g.passingMass += m;
+			enumeratedMass += m;
+			bestSplitMass = Math.max(bestSplitMass, g.mass);
+		}
 		if (g.largest == null || copy.cardinality() > g.largest.cardinality()) {
 			g.largest = copy;
 			g.largestPasses = passes;
@@ -280,7 +339,25 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 	}
 
 	private AssemblySet<V, E> buildAssemblySet(PartitionGroup g) {
-		int[] key = g.key.data;
+		List<Assembly<V, E>> assemblies = buildAssemblies(g.key.data, g.largest);
+		List<Assembly<V, E>> passingAssemblies = null;
+		if (g.largestPassing != null) {
+			passingAssemblies = g.largestPassing.equals(g.largest) ? assemblies : buildAssemblies(g.key.data, g.largestPassing);
+		}
+		List<SortedSet<Integer>> all = null;
+		if (options.isKeepAllClusterSets()) {
+			all = new ArrayList<>();
+			for (BitSet b : g.all) all.add(toIds(b));
+		}
+		return new AssemblySet<>(toIds(g.largest), g.largestPasses,
+				g.largestPassing == null ? null : toIds(g.largestPassing), g.count, all, assemblies, passingAssemblies,
+				g.mass, g.passingMass);
+	}
+
+	/**
+	 * The assemblies of a split, with the edges of the given clusters.
+	 */
+	private List<Assembly<V, E>> buildAssemblies(int[] key, BitSet clusters) {
 		// components keyed by anchor index, in anchor order
 		Map<Integer, Pseudograph<V, E>> graphs = new LinkedHashMap<>();
 		Map<Integer, Map<V, CellTranslation>> offsets = new HashMap<>();
@@ -291,7 +368,7 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 			offsets.computeIfAbsent(anchor, a -> new LinkedHashMap<>())
 					.put(v, new CellTranslation(key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]));
 		}
-		for (int c = g.largest.nextSetBit(0); c >= 0; c = g.largest.nextSetBit(c + 1)) {
+		for (int c = clusters.nextSetBit(0); c >= 0; c = clusters.nextSetBit(c + 1)) {
 			for (E e : clusterEdgeObjects.get(c)) {
 				V s = lattice.getEdgeSource(e);
 				V t = lattice.getEdgeTarget(e);
@@ -300,22 +377,10 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 			}
 		}
 		List<Assembly<V, E>> assemblies = new ArrayList<>();
-		Map<String, List<Assembly<V, E>>> byForm = new LinkedHashMap<>();
 		for (Map.Entry<Integer, Pseudograph<V, E>> en : graphs.entrySet()) {
-			Assembly<V, E> a = new Assembly<>(en.getValue(), offsets.get(en.getKey()));
-			assemblies.add(a);
-			byForm.computeIfAbsent(a.getCanonicalForm(), f -> new ArrayList<>()).add(a);
+			assemblies.add(new Assembly<>(en.getValue(), offsets.get(en.getKey())));
 		}
-		List<AssemblyKind<V, E>> kinds = new ArrayList<>();
-		for (List<Assembly<V, E>> l : byForm.values()) kinds.add(new AssemblyKind<>(l));
-
-		List<SortedSet<Integer>> all = null;
-		if (options.isKeepAllClusterSets()) {
-			all = new ArrayList<>();
-			for (BitSet b : g.all) all.add(toIds(b));
-		}
-		return new AssemblySet<>(toIds(g.largest), g.largestPasses,
-				g.largestPassing == null ? null : toIds(g.largestPassing), g.count, all, assemblies, kinds);
+		return assemblies;
 	}
 
 	private SortedSet<Integer> toIds(BitSet b) {
@@ -348,6 +413,8 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 		BitSet largest;
 		boolean largestPasses;
 		BitSet largestPassing;
+		double mass;
+		double passingMass;
 		final List<BitSet> all = new ArrayList<>();
 
 		PartitionGroup(PartitionKey key) {

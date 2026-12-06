@@ -12,16 +12,17 @@ import java.util.Map;
 public class EnumerationResult<V extends ChainVertex, E extends InterfaceEdge> {
 
 	private final List<AssemblySet<V, E>> assemblySets;
-	private final long numValidClusterSets;
-	private final boolean truncated;
+	private final EnumerationStats stats;
 	private final List<Integer> clusterIds;
 
-	EnumerationResult(List<AssemblySet<V, E>> assemblySets, long numValidClusterSets, boolean truncated,
-			List<Integer> clusterIds) {
+	EnumerationResult(List<AssemblySet<V, E>> assemblySets, EnumerationStats stats, List<Integer> clusterIds) {
 		this.assemblySets = Collections.unmodifiableList(assemblySets);
-		this.numValidClusterSets = numValidClusterSets;
-		this.truncated = truncated;
+		this.stats = stats;
 		this.clusterIds = Collections.unmodifiableList(clusterIds);
+	}
+
+	public EnumerationStats getStats() {
+		return stats;
 	}
 
 	/**
@@ -36,14 +37,14 @@ public class EnumerationResult<V extends ChainVertex, E extends InterfaceEdge> {
 	 * @return the number of valid cluster sets found, including the empty set
 	 */
 	public long getNumValidClusterSets() {
-		return numValidClusterSets;
+		return stats.getNumValidClusterSets();
 	}
 
 	/**
 	 * @return true if the search stopped at {@link EnumerationOptions#setMaxClusterSets(long)}
 	 */
 	public boolean isTruncated() {
-		return truncated;
+		return stats.isTruncated();
 	}
 
 	/**

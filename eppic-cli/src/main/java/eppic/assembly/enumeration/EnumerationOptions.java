@@ -18,6 +18,8 @@ public class EnumerationOptions {
 	private final Map<Integer, Integer> maxCopiesPerEntity = new HashMap<>();
 	private long maxClusterSets = 0;
 	private boolean keepAllClusterSets = false;
+	private Map<Integer, Double> clusterProbabilities = null;
+	private PruningPolicy pruningPolicy = null;
 
 	/**
 	 * Clusters that are never engaged.
@@ -61,6 +63,37 @@ public class EnumerationOptions {
 	public EnumerationOptions setKeepAllClusterSets(boolean keep) {
 		this.keepAllClusterSets = keep;
 		return this;
+	}
+
+	/**
+	 * Probability of each interface cluster being biologically relevant. With them, the
+	 * probability of a cluster set is the product of p over its clusters and (1 - p) over the
+	 * others, and each split gets the summed probability of the sets that give it. Clusters
+	 * without a value get 0.5.
+	 */
+	public EnumerationOptions setClusterProbabilities(Map<Integer, Double> probabilities) {
+		this.clusterProbabilities = probabilities == null ? null : new HashMap<>(probabilities);
+		return this;
+	}
+
+	/**
+	 * A policy to cut branches of the search. Needs cluster probabilities. Null (the default)
+	 * for an exhaustive search.
+	 */
+	public EnumerationOptions setPruningPolicy(PruningPolicy policy) {
+		this.pruningPolicy = policy;
+		return this;
+	}
+
+	/**
+	 * @return the cluster probabilities, or null if not set
+	 */
+	public Map<Integer, Double> getClusterProbabilities() {
+		return clusterProbabilities == null ? null : Collections.unmodifiableMap(clusterProbabilities);
+	}
+
+	public PruningPolicy getPruningPolicy() {
+		return pruningPolicy;
 	}
 
 	public Set<Integer> getForbiddenClusters() {
