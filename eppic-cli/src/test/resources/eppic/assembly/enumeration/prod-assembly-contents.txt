@@ -1,0 +1,79 @@
+# EPPIC production assemblies (topologically valid) of some entries in lattice-graphs.txt, from
+# https://eppic-rest.rcsb.org/rest/api/v3/job/assemblies/<pdbId>, fetched 2026-12-06.
+# pdbId  id  {clusterIds}  contents: symmetry:compositionRepChainIds, " + " separated
+1smt	1	{}	C1:A
+1smt	2	{1}	C2:A(2)
+4hhb	1	{}	C1:B + C1:A
+4hhb	2	{1}	C1:A B
+4hhb	3	{2}	C1:A B
+4hhb	4	{4}	C1:B + C2:A(2)
+4hhb	5	{13}	C1:B + C2:A(2)
+4hhb	6	{1,2,4}	C2:A(2) B(2)
+4hhb	7	{1,13}	C2:A(2) B(2)
+4hhb	8	{2,13}	C2:A(2) B(2)
+1j1j	1	{}	C1:A
+1j1j	2	{1}	C2:A(2)
+1j1j	3	{3}	C2:A(2)
+1j1j	4	{2}	C4:A(4)
+1j1j	5	{1,2}	D4:A(8)
+3hbx	1	{}	C1:A
+3hbx	2	{1}	C2:A(2)
+3hbx	3	{2}	C2:A(2)
+3hbx	4	{4}	C3:A(3)
+3hbx	5	{1,2,4}	D3:A(6)
+1a99	1	{}	C1:A
+1r1z	1	{}	C1:A
+1r1z	2	{1}	C4:A(4)
+2a7n	1	{}	C1:A
+2a7n	2	{1}	C4:A(4)
+2a7n	3	{3}	C4:A(4)
+5j11	1	{3,4}	C1:A + C2:B(2) C(2)
+5j11	2	{3,6}	C1:A + C2:B(2) C(2)
+5j11	3	{4,6}	C2:B(2) + C1:A + C2:C(2)
+5j11	4	{4,7}	C1:A + C2:B(2) C(2)
+5j11	5	{6,7}	C1:A + C2:B(2) C(2)
+5j11	6	{3}	C1:A + C1:B C
+5j11	7	{4}	C1:B + C1:A + C2:C(2)
+5j11	8	{6}	C2:B(2) + C1:C + C1:A
+5j11	9	{7}	C1:A + C1:B C
+5j11	10	{}	C1:B + C1:C + C1:A
+5j11	11	{1,6}	C2:B(2) + C1:A C
+5j11	12	{2,4}	C1:A B + C2:C(2)
+5j11	13	{4,9}	C1:A B + C2:C(2)
+5j11	14	{5,6}	C2:B(2) + C1:A C
+5j11	15	{1}	C1:B + C1:A C
+5j11	16	{2}	C1:A B + C1:C
+5j11	17	{5}	C1:B + C1:A C
+5j11	18	{9}	C1:A B + C1:C
+5j11	19	{1,2,3}	C1:A B C
+5j11	20	{1,7,9}	C1:A B C
+5j11	21	{2,5,7}	C1:A B C
+5j11	22	{3,5}	C1:A B C
+5j11	23	{3,9}	C1:A B C
+5j11	24	{5,9}	C1:A B C
+5j11	25	{1,4,6}	C2:A(2) C(2) + C2:B(2)
+5j11	26	{2,4,6}	C2:A(2) B(2) + C2:C(2)
+5j11	27	{4,5,6}	C2:A(2) C(2) + C2:B(2)
+5j11	28	{4,6,9}	C2:A(2) B(2) + C2:C(2)
+5j11	29	{1,4}	C2:A(2) C(2) + C1:B
+5j11	30	{2,6}	C2:A(2) B(2) + C1:C
+5j11	31	{4,5}	C2:A(2) C(2) + C1:B
+5j11	32	{6,9}	C2:A(2) B(2) + C1:C
+5j11	33	{1,2,3,4}	C2:A(2) B(2) C(2)
+5j11	34	{1,2,3,6}	C2:A(2) B(2) C(2)
+5j11	35	{1,4,7,9}	C2:A(2) B(2) C(2)
+5j11	36	{1,6,7,9}	C2:A(2) B(2) C(2)
+5j11	37	{2,4,5,7}	C2:A(2) B(2) C(2)
+5j11	38	{2,5,6,7}	C2:A(2) B(2) C(2)
+5j11	39	{3,4,5}	C2:A(2) B(2) C(2)
+5j11	40	{3,4,9}	C2:A(2) B(2) C(2)
+5j11	41	{3,5,6}	C2:A(2) B(2) C(2)
+5j11	42	{3,6,9}	C2:A(2) B(2) C(2)
+5j11	43	{4,5,9}	C2:A(2) B(2) C(2)
+5j11	44	{5,6,9}	C2:A(2) B(2) C(2)
+1s3f	1	{}	C1:A
+1s3f	2	{1}	C2:A(2)
+1s3f	3	{4}	C2:A(2)
+1s3f	4	{5}	C2:A(2)
+1s3f	5	{2}	C3:A(3)
+1s3f	6	{1,2,4,5}	D3:A(6)
