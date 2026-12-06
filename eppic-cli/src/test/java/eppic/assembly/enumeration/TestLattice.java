@@ -92,6 +92,12 @@ class TestLattice {
 		return e;
 	}
 
+	Edge add(int interfaceId, Vertex u, Vertex w, int cluster, int x, int y, int z, boolean iso) {
+		Edge e = new Edge(interfaceId, cluster, new CellTranslation(x, y, z), iso);
+		graph.addEdge(u, w, e);
+		return e;
+	}
+
 	static CellTranslation t(int x, int y, int z) {
 		return new CellTranslation(x, y, z);
 	}

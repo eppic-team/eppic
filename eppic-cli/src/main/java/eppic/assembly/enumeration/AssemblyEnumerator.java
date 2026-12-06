@@ -139,6 +139,32 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 		return new EnumerationResult<>(sets, numValid, truncated, clusterIds);
 	}
 
+	/**
+	 * Evaluate one given set of clusters, without searching: e.g. to check a set found
+	 * elsewhere.
+	 * @param clusters cluster ids to engage. Ids with no edges in the graph are ignored.
+	 * @return the assembly set for exactly these clusters, or null if they make an infinite
+	 * structure, break a constraint or include a forbidden cluster
+	 */
+	public AssemblySet<V, E> evaluate(java.util.Set<Integer> clusters) {
+		uf = new OffsetUnionFind(nodeEntity, entities.size());
+		BitSet set = new BitSet();
+		for (int id : clusters) {
+			if (options.getForbiddenClusters().contains(id)) return null;
+			int c = clusterIds.indexOf(id);
+			if (c < 0) continue;
+			if (!engage(c)) return null;
+			set.set(c);
+		}
+		PartitionGroup g = new PartitionGroup(currentPartition());
+		g.count = 1;
+		g.largest = set;
+		g.largestPasses = passesEquivalence(set);
+		g.largestPassing = g.largestPasses ? set : null;
+		g.all.add(set);
+		return buildAssemblySet(g);
+	}
+
 	private void search(int next, BitSet current) {
 		if (!record(current)) return;
 		for (int c = next; c < clusterIds.size(); c++) {
