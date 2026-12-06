@@ -1,0 +1,331 @@
+package eppic.assembly.enumeration;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+import org.jgrapht.Graph;
+import org.jgrapht.graph.Pseudograph;
+
+/**
+ * Enumerates the sets of interface clusters that can be engaged together without
+ * producing an infinite structure, and the finite assemblies each set splits the
+ * crystal into.
+ * <p>
+ * Input: the unit-cell (quotient) graph of the crystal. One vertex per chain copy in the
+ * unit cell; one edge per contact, oriented, carrying the integer cell shift from source
+ * to target and its interface cluster (see {@link InterfaceEdge}). The edge (u, v, t) and
+ * the edge (v, u, -t) are the same contact and must appear only once. The graph must allow
+ * multiple edges and loops (e.g. a jgrapht {@link Pseudograph}).
+ * <p>
+ * Algorithm:
+ * <ol>
+ * <li>A depth-first search adds clusters in increasing order. Engaging a cluster adds all its
+ * edges to an {@link OffsetUnionFind}; if an edge closes a cycle with non-zero net translation
+ * (or a monotone constraint breaks) the cluster is skipped, and so are all supersets, which
+ * can never be finite again. Every valid set is reached exactly once.</li>
+ * <li>For each valid set, the split of the crystal (which nodes are together, and in which
+ * cells) is keyed; sets giving the same split are merged, keeping the largest. The
+ * equivalence filter is evaluated for every set.</li>
+ * <li>For each distinct split, the assemblies are built as subgraphs with offsets, described
+ * by composition and canonical form, and grouped into kinds.</li>
+ * </ol>
+ */
+public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> {
+
+	private final Graph<V, E> lattice;
+	private final EnumerationOptions options;
+
+	private final List<V> vertices;
+	private final Map<V, Integer> index;
+	private final int n;
+	private final int[] nodeEntity;
+	private final List<Integer> entities;
+	private final int[] maxPerEntityIdx;
+
+	/** cluster ids in search order (sorted, forbidden excluded) */
+	private final List<Integer> clusterIds;
+	/** per cluster position: edges as u, v, tx, ty, tz */
+	private final int[][] clusterEdges;
+	private final List<List<E>> clusterEdgeObjects;
+	/** per cluster position: (node, code) pairs for the equivalence filter */
+	private final int[][] clusterSides;
+
+	// search state
+	private OffsetUnionFind uf;
+	private long numValid;
+	private boolean truncated;
+	private Map<PartitionKey, PartitionGroup> groups;
+
+	public AssemblyEnumerator(Graph<V, E> lattice) {
+		this(lattice, new EnumerationOptions());
+	}
+
+	public AssemblyEnumerator(Graph<V, E> lattice, EnumerationOptions options) {
+		this.lattice = lattice;
+		this.options = options;
+
+		vertices = new ArrayList<>(lattice.vertexSet());
+		n = vertices.size();
+		index = new HashMap<>();
+		for (int i = 0; i < n; i++) index.put(vertices.get(i), i);
+
+		TreeSet<Integer> ents = new TreeSet<>();
+		for (V v : vertices) ents.add(v.getEntityId());
+		entities = new ArrayList<>(ents);
+		nodeEntity = new int[n];
+		for (int i = 0; i < n; i++) nodeEntity[i] = entities.indexOf(vertices.get(i).getEntityId());
+		maxPerEntityIdx = new int[entities.size()];
+		for (int e = 0; e < entities.size(); e++) {
+			maxPerEntityIdx[e] = options.getMaxCopiesPerEntity().getOrDefault(entities.get(e), 0);
+		}
+
+		TreeMap<Integer, List<E>> byCluster = new TreeMap<>();
+		for (E e : lattice.edgeSet()) {
+			if (options.getForbiddenClusters().contains(e.getClusterId())) continue;
+			byCluster.computeIfAbsent(e.getClusterId(), k -> new ArrayList<>()).add(e);
+		}
+		clusterIds = new ArrayList<>(byCluster.keySet());
+		int k = clusterIds.size();
+		clusterEdges = new int[k][];
+		clusterSides = new int[k][];
+		clusterEdgeObjects = new ArrayList<>();
+		for (int c = 0; c < k; c++) {
+			List<E> es = byCluster.get(clusterIds.get(c));
+			clusterEdgeObjects.add(es);
+			int[] arr = new int[5 * es.size()];
+			int[] sides = new int[4 * es.size()];
+			for (int j = 0; j < es.size(); j++) {
+				E e = es.get(j);
+				int u = index.get(lattice.getEdgeSource(e));
+				int v = index.get(lattice.getEdgeTarget(e));
+				CellTranslation t = e.getTranslation();
+				arr[5 * j] = u;
+				arr[5 * j + 1] = v;
+				arr[5 * j + 2] = t.x();
+				arr[5 * j + 3] = t.y();
+				arr[5 * j + 4] = t.z();
+				// side 0: isologous; 1: first partner (source); 2: second partner (target)
+				sides[4 * j] = u;
+				sides[4 * j + 1] = 3 * c + (e.isIsologous() ? 0 : 1);
+				sides[4 * j + 2] = v;
+				sides[4 * j + 3] = 3 * c + (e.isIsologous() ? 0 : 2);
+			}
+			clusterEdges[c] = arr;
+			clusterSides[c] = sides;
+		}
+	}
+
+	/**
+	 * Run the enumeration.
+	 */
+	public EnumerationResult<V, E> enumerate() {
+		uf = new OffsetUnionFind(nodeEntity, entities.size());
+		numValid = 0;
+		truncated = false;
+		groups = new LinkedHashMap<>();
+
+		search(0, new BitSet());
+
+		List<AssemblySet<V, E>> sets = new ArrayList<>();
+		for (PartitionGroup g : groups.values()) sets.add(buildAssemblySet(g));
+		return new EnumerationResult<>(sets, numValid, truncated, clusterIds);
+	}
+
+	private void search(int next, BitSet current) {
+		if (!record(current)) return;
+		for (int c = next; c < clusterIds.size(); c++) {
+			int mark = uf.mark();
+			if (engage(c)) {
+				current.set(c);
+				search(c + 1, current);
+				current.clear(c);
+			}
+			uf.rollback(mark);
+			if (truncated) return;
+		}
+	}
+
+	/**
+	 * Add all edges of cluster c. On false the caller rolls back.
+	 */
+	private boolean engage(int c) {
+		int[] es = clusterEdges[c];
+		int maxChains = options.getMaxChainsPerAssembly();
+		for (int j = 0; j < es.length; j += 5) {
+			OffsetUnionFind.AddResult r = uf.addEdge(es[j], es[j + 1], es[j + 2], es[j + 3], es[j + 4]);
+			if (r == OffsetUnionFind.AddResult.INFINITE) return false;
+			if (r == OffsetUnionFind.AddResult.MERGED) {
+				int root = uf.find(es[j]);
+				if (maxChains > 0 && uf.componentSize(root) > maxChains) return false;
+				for (int e = 0; e < maxPerEntityIdx.length; e++) {
+					if (maxPerEntityIdx[e] > 0 && uf.entityCount(root, e) > maxPerEntityIdx[e]) return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Record the current valid set.
+	 * @return false if the search must stop
+	 */
+	private boolean record(BitSet current) {
+		if (options.getMaxClusterSets() > 0 && numValid >= options.getMaxClusterSets()) {
+			truncated = true;
+			return false;
+		}
+		numValid++;
+		PartitionKey key = currentPartition();
+		PartitionGroup g = groups.computeIfAbsent(key, PartitionGroup::new);
+		boolean passes = passesEquivalence(current);
+		BitSet copy = (BitSet) current.clone();
+		g.count++;
+		if (g.largest == null || copy.cardinality() > g.largest.cardinality()) {
+			g.largest = copy;
+			g.largestPasses = passes;
+		}
+		if (passes && (g.largestPassing == null || copy.cardinality() > g.largestPassing.cardinality())) {
+			g.largestPassing = copy;
+		}
+		if (options.isKeepAllClusterSets()) g.all.add(copy);
+		return true;
+	}
+
+	/**
+	 * For each node: index of the anchor (lowest-index node of its component) and its
+	 * offset relative to the anchor.
+	 */
+	private PartitionKey currentPartition() {
+		int[] key = new int[4 * n];
+		int[] rootAnchor = new int[n];
+		Arrays.fill(rootAnchor, -1);
+		int[] anchorOff = new int[3 * n];
+		for (int i = 0; i < n; i++) {
+			int r = uf.find(i);
+			int[] o = uf.lastOffset();
+			if (rootAnchor[r] < 0) {
+				rootAnchor[r] = i;
+				anchorOff[3 * r] = o[0];
+				anchorOff[3 * r + 1] = o[1];
+				anchorOff[3 * r + 2] = o[2];
+			}
+			key[4 * i] = rootAnchor[r];
+			key[4 * i + 1] = o[0] - anchorOff[3 * r];
+			key[4 * i + 2] = o[1] - anchorOff[3 * r + 1];
+			key[4 * i + 3] = o[2] - anchorOff[3 * r + 2];
+		}
+		return new PartitionKey(key);
+	}
+
+	/**
+	 * Every node of the same entity must take part in the same multiset of engaged
+	 * (cluster, side) pairs.
+	 */
+	private boolean passesEquivalence(BitSet current) {
+		int[] counts = new int[n];
+		for (int c = current.nextSetBit(0); c >= 0; c = current.nextSetBit(c + 1)) {
+			int[] s = clusterSides[c];
+			for (int j = 0; j < s.length; j += 2) counts[s[j]]++;
+		}
+		int[][] lists = new int[n][];
+		for (int i = 0; i < n; i++) lists[i] = new int[counts[i]];
+		Arrays.fill(counts, 0);
+		for (int c = current.nextSetBit(0); c >= 0; c = current.nextSetBit(c + 1)) {
+			int[] s = clusterSides[c];
+			for (int j = 0; j < s.length; j += 2) lists[s[j]][counts[s[j]]++] = s[j + 1];
+		}
+		int[] firstOfEntity = new int[entities.size()];
+		Arrays.fill(firstOfEntity, -1);
+		for (int i = 0; i < n; i++) {
+			Arrays.sort(lists[i]);
+			int e = nodeEntity[i];
+			if (firstOfEntity[e] < 0) firstOfEntity[e] = i;
+			else if (!Arrays.equals(lists[i], lists[firstOfEntity[e]])) return false;
+		}
+		return true;
+	}
+
+	private AssemblySet<V, E> buildAssemblySet(PartitionGroup g) {
+		int[] key = g.key.data;
+		// components keyed by anchor index, in anchor order
+		Map<Integer, Pseudograph<V, E>> graphs = new LinkedHashMap<>();
+		Map<Integer, Map<V, CellTranslation>> offsets = new HashMap<>();
+		for (int i = 0; i < n; i++) {
+			int anchor = key[4 * i];
+			V v = vertices.get(i);
+			graphs.computeIfAbsent(anchor, a -> newGraph()).addVertex(v);
+			offsets.computeIfAbsent(anchor, a -> new LinkedHashMap<>())
+					.put(v, new CellTranslation(key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]));
+		}
+		for (int c = g.largest.nextSetBit(0); c >= 0; c = g.largest.nextSetBit(c + 1)) {
+			for (E e : clusterEdgeObjects.get(c)) {
+				V s = lattice.getEdgeSource(e);
+				V t = lattice.getEdgeTarget(e);
+				int anchor = key[4 * index.get(s)];
+				graphs.get(anchor).addEdge(s, t, e);
+			}
+		}
+		List<Assembly<V, E>> assemblies = new ArrayList<>();
+		Map<String, List<Assembly<V, E>>> byForm = new LinkedHashMap<>();
+		for (Map.Entry<Integer, Pseudograph<V, E>> en : graphs.entrySet()) {
+			Assembly<V, E> a = new Assembly<>(en.getValue(), offsets.get(en.getKey()));
+			assemblies.add(a);
+			byForm.computeIfAbsent(a.getCanonicalForm(), f -> new ArrayList<>()).add(a);
+		}
+		List<AssemblyKind<V, E>> kinds = new ArrayList<>();
+		for (List<Assembly<V, E>> l : byForm.values()) kinds.add(new AssemblyKind<>(l));
+
+		List<SortedSet<Integer>> all = null;
+		if (options.isKeepAllClusterSets()) {
+			all = new ArrayList<>();
+			for (BitSet b : g.all) all.add(toIds(b));
+		}
+		return new AssemblySet<>(toIds(g.largest), g.largestPasses,
+				g.largestPassing == null ? null : toIds(g.largestPassing), g.count, all, assemblies, kinds);
+	}
+
+	private SortedSet<Integer> toIds(BitSet b) {
+		SortedSet<Integer> s = new TreeSet<>();
+		for (int c = b.nextSetBit(0); c >= 0; c = b.nextSetBit(c + 1)) s.add(clusterIds.get(c));
+		return s;
+	}
+
+	private Pseudograph<V, E> newGraph() {
+		return new Pseudograph<>((s, t) -> {
+			throw new UnsupportedOperationException("Assembly graphs hold the lattice graph's edges only");
+		});
+	}
+
+	private record PartitionKey(int[] data) {
+		@Override
+		public boolean equals(Object o) {
+			return o instanceof PartitionKey k && Arrays.equals(k.data, data);
+		}
+
+		@Override
+		public int hashCode() {
+			return Arrays.hashCode(data);
+		}
+	}
+
+	private static final class PartitionGroup {
+		final PartitionKey key;
+		int count;
+		BitSet largest;
+		boolean largestPasses;
+		BitSet largestPassing;
+		final List<BitSet> all = new ArrayList<>();
+
+		PartitionGroup(PartitionKey key) {
+			this.key = key;
+		}
+	}
+}
