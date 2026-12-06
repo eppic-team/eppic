@@ -89,7 +89,7 @@ final class AssemblyGeometry {
 				geom.packedOperators.put(v, op);
 			}
 
-			QuatSymmetryResults symm = getQuatSymm(vertices, atoms, g);
+			QuatSymmetryResults symm = getQuatSymm(vertices, atoms, chains, g);
 			geom.symmetries.add(symm == null || symm.getSymmetry() == null ? PointGroupSymmetry.UNKNOWN : symm.getSymmetry());
 
 			Vector3d dim = center(symm, vertices, atoms, geom.packedOperators);
@@ -127,14 +127,19 @@ final class AssemblyGeometry {
 		return ca;
 	}
 
-	private static QuatSymmetryResults getQuatSymm(List<XtalChainVertex> vertices, List<Atom[]> atoms, UnitCellGraph g) {
+	private static QuatSymmetryResults getQuatSymm(List<XtalChainVertex> vertices, List<Atom[]> atoms,
+			Map<String, Chain> chains, UnitCellGraph g) {
 		try {
 			List<Subunit> subunits = new ArrayList<>();
 			for (int i = 0; i < vertices.size(); i++) {
-				subunits.add(new Subunit(atoms.get(i), vertices.get(i).toString(), null, g.getStructure()));
+				// named by asym id, in the structure of the chain: lets copies of one entity cluster by entity
+				subunits.add(new Subunit(atoms.get(i), chains.get(vertices.get(i).getChainId()).getId(), null, g.getStructure()));
 			}
 			SubunitClustererParameters clusterParams = new SubunitClustererParameters(true);
 			clusterParams.setClustererMethod(SubunitClustererMethod.SEQUENCE);
+			// copies of one entity always go together, aligned through SEQRES: copies with different
+			// observed residues can miss the sequence coverage threshold (e.g. 6sqk)
+			clusterParams.setUseEntityIdForSeqIdentityDetermination(true);
 			Stoichiometry stoich = SubunitClusterer.cluster(subunits, clusterParams);
 			return QuatSymmetryDetector.calcGlobalSymmetry(stoich, new QuatSymmetryParameters());
 		} catch (RuntimeException e) {

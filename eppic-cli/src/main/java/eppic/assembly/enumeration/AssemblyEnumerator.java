@@ -118,11 +118,15 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 				arr[5 * j + 2] = t.x();
 				arr[5 * j + 3] = t.y();
 				arr[5 * j + 4] = t.z();
-				// side 0: isologous; 1: first partner (source); 2: second partner (target)
+				// side 0: isologous; 1: first partner (source); 2: second partner (target).
+				// Between two entities the sides are set by the orientation alone: an
+				// "isologous" flag there would give copies of one entity different codes
+				// when a cluster mixes isologous and heterologous members (e.g. 2bnz)
+				boolean iso = e.isIsologous() && nodeEntity[u] == nodeEntity[v];
 				sides[4 * j] = u;
-				sides[4 * j + 1] = 3 * c + (e.isIsologous() ? 0 : 1);
+				sides[4 * j + 1] = 3 * c + (iso ? 0 : 1);
 				sides[4 * j + 2] = v;
-				sides[4 * j + 3] = 3 * c + (e.isIsologous() ? 0 : 2);
+				sides[4 * j + 3] = 3 * c + (iso ? 0 : 2);
 			}
 			clusterEdges[c] = arr;
 			clusterSides[c] = sides;

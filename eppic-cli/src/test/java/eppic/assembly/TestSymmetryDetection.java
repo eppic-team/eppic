@@ -57,6 +57,13 @@ public class TestSymmetryDetection {
 	}
 
 	@Test
+	public void test6sqkC2HeteromericAssembly() throws IOException, StructureException {
+		// 6sqk {1,6}: A2B2 C2; the two copies of entity B have different observed residues and
+		// fall below the sequence coverage threshold, so they must be clustered by entity
+		assertSymmetry("6sqk", "{1,6}", "C2");
+	}
+
+	@Test
 	public void test1auyIcosahedralAssembly() throws IOException, StructureException {
 		// 1auy is a T=3 viral capsid structure with ncs ops that we expand together with space group ops 
 		// to produce the full assembly. The largest assembly should be the full icosahedron

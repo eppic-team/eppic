@@ -134,6 +134,18 @@ public class TestLatticeGraph {
 	}
 	
 	@Test
+	public void testMixedIsologousHeteromericCluster2bnz() throws IOException, StructureException {
+
+		// 2bnz (protein + 2 DNA strand entities E,G and F,H): cluster 2 has an isologous F-E
+		// member and a heterologous H-G one. Between two entities only the orientation counts,
+		// so E and G (and F and H) are equivalent and the DNA dimers pass the filter
+		AssemblyEnumerator<XtalChainVertex, XtalInterfaceEdge> ab = getEnumerator("2bnz");
+		AssemblySet<XtalChainVertex, XtalInterfaceEdge> a = ab.evaluate(ids(2));
+		assertTrue(isFinite(a));
+		assertTrue(isValid(a));
+	}
+
+	@Test
 	public void testCycleDetection4mml() throws IOException, StructureException {
 
 		// 4mml (P 6 with 1 entity and 1 molecule A)
