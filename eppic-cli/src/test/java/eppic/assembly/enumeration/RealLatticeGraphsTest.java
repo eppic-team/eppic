@@ -139,6 +139,48 @@ public class RealLatticeGraphsTest {
 		}
 	}
 
+	/**
+	 * 1a99 (P 21 21 2, one entity, 4 chains A-D): the chains fall into two pairs with different
+	 * environments. B and D sit on crystallographic 2-folds (cluster 1: B-B and D-D), A and C don't,
+	 * and A-C (cluster 2) is heterologous. Any engaged cluster gives non-isomorphic subassemblies,
+	 * so every set except the empty one fails the equivalence filter.
+	 * Same as master's TestLatticeGraph#testIsomorphicDetection1a99, see
+	 * https://github.com/eppic-team/eppic-science/issues/14
+	 */
+	@Test
+	public void test1a99NonIsomorphicSubassemblies() {
+		Entry e = entries.get("1a99");
+		EnumerationResult<Vertex, Edge> r = results.get("1a99");
+		assertEquals(63, r.getNumValidClusterSets());
+		assertEquals(63, r.getAssemblySets().size());
+		for (AssemblySet<Vertex, Edge> s : r.getAssemblySets()) {
+			assertEquals(s.getEngagedClusters().toString(), s.getEngagedClusters().isEmpty(), s.passesEquivalenceFilter());
+		}
+
+		AssemblyEnumerator<Vertex, Edge> en = enumerator(e);
+		// clusters 1-4 alone are finite but non-isomorphic
+		for (int c = 1; c <= 4; c++) {
+			AssemblySet<Vertex, Edge> s = en.evaluate(Set.of(c));
+			assertNotNull("cluster " + c, s);
+			assertFalse("cluster " + c, s.passesEquivalenceFilter());
+		}
+		// cluster 1: B and D dimerize on the 2-fold, A and C stay monomers
+		AssemblySet<Vertex, Edge> s1 = en.evaluate(Set.of(1));
+		Map<String, Integer> copies = new TreeMap<>();
+		for (AssemblyKind<Vertex, Edge> k : s1.getKinds()) copies.put(k.getComposition().getFormula(), k.getCopiesPerCell());
+		assertEquals(Map.of("A", 8, "A2", 4), copies);
+
+		// clusters 4 and 5: two dimers of the same composition (C-D and A-B) through different
+		// interfaces, i.e. two different kinds
+		AssemblySet<Vertex, Edge> s45 = en.evaluate(Set.of(4, 5));
+		assertEquals(2, s45.getKinds().size());
+		for (AssemblyKind<Vertex, Edge> k : s45.getKinds()) {
+			assertEquals("A2", k.getComposition().getFormula());
+			assertEquals(4, k.getCopiesPerCell());
+		}
+		assertFalse(s45.passesEquivalenceFilter());
+	}
+
 	/** distinct compositions of an assembly set, as rep chain to count */
 	private static Set<Map<String, Integer>> kinds(Entry e, AssemblySet<Vertex, Edge> s) {
 		Set<Map<String, Integer>> set = new HashSet<>();
