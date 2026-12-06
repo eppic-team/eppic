@@ -37,18 +37,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import eppic.assembly.BinaryBinPacker;
-import eppic.assembly.PointGroupSymmetry;
 import eppic.assembly.enumeration.Assembly;
 import eppic.assembly.enumeration.AssemblyKind;
 
 /**
  * Coordinates for the assemblies of one split of the crystal: each kind of assembly is placed
- * from its example (unit cell operator plus cell offset per chain), its point group symmetry is
- * found, it is centered at the origin with its main symmetry axis along z, and the kinds are
- * packed side by side in the xy plane so that they don't overlap.
+ * from its example (unit cell operator plus cell offset per chain), centered at the origin with
+ * its main symmetry axis along z, and the kinds are packed side by side in the xy plane so that
+ * they don't overlap.
  * <p>
- * Only representative atoms (CA or P) are transformed: they are enough for symmetry and box sizes,
- * and the full chains can be placed afterwards with the resulting operators.
+ * The symmetry axes come from biojava's quaternary symmetry detection on the coordinates. It is
+ * used for the layout only: the symmetry labels come from the graphs
+ * ({@link AssemblyKind#getPointGroup()}). Only representative atoms (CA or P) are transformed:
+ * they are enough for symmetry axes and box sizes, and the full chains can be placed afterwards
+ * with the resulting operators.
  */
 final class AssemblyGeometry {
 
@@ -56,9 +58,6 @@ final class AssemblyGeometry {
 
 	/** Space around each assembly when packing, in Å */
 	private static final double PADDING = 10;
-
-	/** Point group symmetry per kind, in the order of the kinds given */
-	final List<String> symmetries = new ArrayList<>();
 
 	/** Orthonormal operator per chain of the kind examples, from the asymmetric unit chain to its packed place */
 	final Map<XtalChainVertex, Matrix4d> packedOperators = new LinkedHashMap<>();
@@ -90,7 +89,6 @@ final class AssemblyGeometry {
 			}
 
 			QuatSymmetryResults symm = getQuatSymm(vertices, atoms, chains, g);
-			geom.symmetries.add(symm == null || symm.getSymmetry() == null ? PointGroupSymmetry.UNKNOWN : symm.getSymmetry());
 
 			Vector3d dim = center(symm, vertices, atoms, geom.packedOperators);
 
@@ -121,7 +119,7 @@ final class AssemblyGeometry {
 		Atom[] ca = StructureTools.getRepresentativeAtomArray(c);
 		if (ca.length == 0) {
 			// e.g. 2k4g chain A
-			logger.info("No representative atoms for chain {}. Using all atoms for symmetry and packing", c.getName());
+			logger.info("No representative atoms for chain {}. Using all atoms for layout", c.getName());
 			ca = StructureTools.getAllAtomArray(c);
 		}
 		return ca;
@@ -143,7 +141,7 @@ final class AssemblyGeometry {
 			Stoichiometry stoich = SubunitClusterer.cluster(subunits, clusterParams);
 			return QuatSymmetryDetector.calcGlobalSymmetry(stoich, new QuatSymmetryParameters());
 		} catch (RuntimeException e) {
-			logger.warn("Could not find the point group of the assembly with chains {}: {}", vertices, e.getMessage());
+			logger.warn("Could not find the symmetry axes of the assembly with chains {}: {}", vertices, e.getMessage());
 			return null;
 		}
 	}

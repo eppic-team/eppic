@@ -64,6 +64,27 @@ public class TestSymmetryDetection {
 	}
 
 	@Test
+	public void test3l76PseudoSymmetricDimer() throws IOException, StructureException {
+		// 3l76 {7}: NCS dimer with a 100° rotation between the copies. The graph says C2, as
+		// production; coordinate-based detection said C1
+		assertSymmetry("3l76", "{7}", "C2");
+	}
+
+	@Test
+	public void test6dwcPseudoSymmetricDimers() throws IOException, StructureException {
+		// 6dwc: heavy chain copies related by a 157° rotation, C2 as in production.
+		// {8} is disjoint: a light chain monomer and the heavy chain dimer
+		XtalAssemblies assemblies = TestLatticeGraph.getXtalAssemblies("6dwc");
+		assertEquals(new HashSet<>(Arrays.asList("1C1", "2C2")), getKinds(find(assemblies, "{8}")));
+		assertEquals(new HashSet<>(Arrays.asList("4C2")), getKinds(find(assemblies, "{1,8}")));
+	}
+
+	@Test
+	public void test3fzjD2Assembly() throws IOException, StructureException {
+		assertSymmetry("3fzj", "{1,2}", "D2");
+	}
+
+	@Test
 	public void test1auyIcosahedralAssembly() throws IOException, StructureException {
 		// 1auy is a T=3 viral capsid structure with ncs ops that we expand together with space group ops 
 		// to produce the full assembly. The largest assembly should be the full icosahedron
@@ -83,9 +104,16 @@ public class TestSymmetryDetection {
 		// old enumeration rejected it, for having different assemblies of the same entity)
 		XtalAssembly penthex = find(assemblies, "{1}");
 		assertTrue(penthex.isDisjoint());
+		assertEquals(new HashSet<>(Arrays.asList("5C5", "6C6")), getKinds(penthex));
+	}
+
+	/**
+	 * @return size and symmetry of every kind of the assembly, e.g. "2C2"
+	 */
+	private static Set<String> getKinds(XtalAssembly a) {
 		Set<String> kinds = new HashSet<>();
-		for (AssemblyDescription d : penthex.getDescription()) kinds.add(d.getSize() + d.getSymmetry());
-		assertEquals(new HashSet<>(Arrays.asList("5C5", "6C6")), kinds);
+		for (AssemblyDescription d : a.getDescription()) kinds.add(d.getSize() + d.getSymmetry());
+		return kinds;
 	}
 
 	private static void assertSymmetry(String pdbId, String clusterIds, String symmetry) throws IOException, StructureException {

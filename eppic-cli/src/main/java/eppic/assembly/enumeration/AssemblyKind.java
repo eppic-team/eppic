@@ -24,6 +24,13 @@ public class AssemblyKind<V extends ChainVertex, E extends InterfaceEdge> {
 	}
 
 	/**
+	 * @return the point group symmetry from the graph, the same for every copy (isomorphic graphs)
+	 */
+	public String getPointGroup() {
+		return getExample().getPointGroup();
+	}
+
+	/**
 	 * @return number of copies of this kind of assembly per unit cell
 	 */
 	public int getCopiesPerCell() {

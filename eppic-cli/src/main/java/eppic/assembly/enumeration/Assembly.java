@@ -24,6 +24,7 @@ public class Assembly<V extends ChainVertex, E extends InterfaceEdge> {
 	private final Map<V, CellTranslation> offsets;
 	private final Composition composition;
 	private final String canonicalForm;
+	private volatile String pointGroup;
 
 	Assembly(Graph<V, E> graph, Map<V, CellTranslation> offsets) {
 		this.graph = graph;
@@ -56,6 +57,15 @@ public class Assembly<V extends ChainVertex, E extends InterfaceEdge> {
 
 	public String getCanonicalForm() {
 		return canonicalForm;
+	}
+
+	/**
+	 * @return the point group symmetry of the assembly from its graph ("Cn", "Dn", "T", "O" or
+	 * "I"), see {@link GraphPointGroup}
+	 */
+	public String getPointGroup() {
+		if (pointGroup == null) pointGroup = GraphPointGroup.of(graph);
+		return pointGroup;
 	}
 
 	public int getNumChains() {

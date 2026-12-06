@@ -178,18 +178,20 @@ public class XtalAssembly {
 	}
 
 	/**
-	 * @return one description per kind of assembly: size, symmetry, stoichiometry, composition
-	 * and chain identifiers ("chainId_operatorId") of its example
+	 * @return one description per kind of assembly: size, symmetry (from the graph, see
+	 * {@link AssemblyKind#getPointGroup()}), stoichiometry, composition and chain identifiers
+	 * ("chainId_operatorId") of its example. Needs no coordinates.
 	 */
 	public List<AssemblyDescription> getDescription() {
-		computeGeometry();
+		computeDescription();
 		return descriptions;
 	}
 
 	/**
 	 * @return for the chains of one example per kind, the orthonormal operator from the
 	 * asymmetric unit chain to its place in the packed structure: each kind centered on its main
-	 * symmetry axis and the kinds side by side
+	 * symmetry axis and the kinds side by side. Computed on first use: it needs the coordinates
+	 * and biojava's symmetry detection
 	 */
 	public Map<XtalChainVertex, Matrix4d> getPackedOperators() {
 		computeGeometry();
@@ -221,9 +223,13 @@ public class XtalAssembly {
 	}
 
 	private synchronized void computeGeometry() {
-		if (descriptions != null) return;
-
+		if (packedOperators != null) return;
 		AssemblyGeometry geom = AssemblyGeometry.compute(parent.getUnitCellGraph(), getKinds(), parent.getChainOrder());
+		this.packedOperators = Collections.unmodifiableMap(geom.packedOperators);
+	}
+
+	private synchronized void computeDescription() {
+		if (descriptions != null) return;
 
 		List<String> allChains = parent.getChainIds();
 		List<Integer> allEntities = parent.getEntityIds();
@@ -245,7 +251,7 @@ public class XtalAssembly {
 			Stoichiometry<String> chainSto = new Stoichiometry<>(nodeChains, allChains);
 			Stoichiometry<Integer> entitySto = new Stoichiometry<>(nodeEntities, allEntities);
 
-			ds.add(new AssemblyDescription(vertices.size(), geom.symmetries.get(i), chainSto.toFormattedString(),
+			ds.add(new AssemblyDescription(vertices.size(), getKinds().get(i).getPointGroup(), chainSto.toFormattedString(),
 					entitySto.toFormattedString(e -> parent.getUnitCellGraph().getEntityRepChains().get(e)),
 					entitySto.toFormattedStringRelettered(), chainIds.toString()));
 		}
@@ -257,7 +263,6 @@ public class XtalAssembly {
 		}
 		logger.info("Assembly {} size/stoichiometry/symmetry: {}", this, sb);
 
-		this.packedOperators = Collections.unmodifiableMap(geom.packedOperators);
 		this.descriptions = Collections.unmodifiableList(ds);
 	}
 
