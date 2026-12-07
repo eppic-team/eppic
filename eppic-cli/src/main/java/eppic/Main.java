@@ -494,17 +494,29 @@ public class Main {
 
 		params.getProgressLog().println("Calculating possible assemblies...");
 
-		// with evolutionary scoring, the cluster probabilities score the assemblies (and, later, prune the search)
+		// The cluster probabilities prune the search. With evolutionary scoring they are the combined
+		// scores and also score the assemblies; without, they come from the geometry score alone
+		// (the logistic model's no-homologs case) and only prune.
 		Map<Integer, Double> clusterProbabilities = null;
-		if (params.isDoEvolScoring() && iecList != null && interfaces.size() > 0) {
+		boolean scoreAssemblies = false;
+		if (interfaces.size() > 0) {
 			clusterProbabilities = new HashMap<>();
-			for (StructureInterfaceCluster cluster : interfaces.getClusters(EppicParams.CLUSTERING_CONTACT_OVERLAP_SCORE_CUTOFF)) {
-				CombinedClusterPredictor ccp = iecList.getCombinedClusterPredictor(cluster.getId());
-				if (ccp != null) clusterProbabilities.put(cluster.getId(), ccp.getScore());
+			List<StructureInterfaceCluster> clusters = interfaces.getClusters(EppicParams.CLUSTERING_CONTACT_OVERLAP_SCORE_CUTOFF);
+			if (params.isDoEvolScoring() && iecList != null) {
+				scoreAssemblies = true;
+				for (StructureInterfaceCluster cluster : clusters) {
+					CombinedClusterPredictor ccp = iecList.getCombinedClusterPredictor(cluster.getId());
+					if (ccp != null) clusterProbabilities.put(cluster.getId(), ccp.getScore());
+				}
+			} else {
+				// gcps is in the same order as the clusters, see doGeomScoring
+				for (int i = 0; i < clusters.size(); i++) {
+					clusterProbabilities.put(clusters.get(i).getId(), CombinedPredictor.calcProbabilityNoEvol(gcps.get(i).getScore()));
+				}
 			}
 		}
 
-		validAssemblies = new XtalAssemblies(pdb, interfaces.getList(), clusterProbabilities);
+		validAssemblies = new XtalAssemblies(pdb, interfaces.getList(), clusterProbabilities, scoreAssemblies);
 
 		StringBuilder sb = new StringBuilder();
 		for (XtalAssembly a: validAssemblies) {

@@ -20,6 +20,8 @@ public class EnumerationOptions {
 	private boolean keepAllClusterSets = false;
 	private Map<Integer, Double> clusterProbabilities = null;
 	private PruningPolicy pruningPolicy = null;
+	private long budgetClusterSets = 0;
+	private int budgetPassingSplits = 0;
 
 	/**
 	 * Clusters that are never engaged.
@@ -83,6 +85,28 @@ public class EnumerationOptions {
 	public EnumerationOptions setPruningPolicy(PruningPolicy policy) {
 		this.pruningPolicy = policy;
 		return this;
+	}
+
+	/**
+	 * A budget for a pruned search: when it visits more valid cluster sets, or finds more splits
+	 * passing the equivalence filter, than this, the search is redone with
+	 * {@link PruningPolicy#tighter()}, as long as there is a tighter policy. The last search
+	 * runs to the end (or to {@link #setMaxClusterSets(long)}).
+	 * @param maxClusterSets the budget of valid cluster sets, 0 for no limit
+	 * @param maxPassingSplits the budget of splits that pass the equivalence filter, 0 for no limit
+	 */
+	public EnumerationOptions setSearchBudget(long maxClusterSets, int maxPassingSplits) {
+		this.budgetClusterSets = maxClusterSets;
+		this.budgetPassingSplits = maxPassingSplits;
+		return this;
+	}
+
+	public long getBudgetClusterSets() {
+		return budgetClusterSets;
+	}
+
+	public int getBudgetPassingSplits() {
+		return budgetPassingSplits;
 	}
 
 	/**

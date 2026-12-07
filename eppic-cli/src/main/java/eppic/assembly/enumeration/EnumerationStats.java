@@ -12,9 +12,13 @@ public final class EnumerationStats {
 	private final long numPrunedBranches;
 	private final double prunedProbabilityMass;
 	private final double enumeratedProbabilityMass;
+	private final int numSearches;
+	private final String pruningPolicy;
 
 	EnumerationStats(int numClusters, long numValidClusterSets, int numSplits, boolean truncated, long numPrunedBranches,
-			double prunedProbabilityMass, double enumeratedProbabilityMass) {
+			double prunedProbabilityMass, double enumeratedProbabilityMass, int numSearches, String pruningPolicy) {
+		this.numSearches = numSearches;
+		this.pruningPolicy = pruningPolicy;
 		this.numClusters = numClusters;
 		this.numValidClusterSets = numValidClusterSets;
 		this.numSplits = numSplits;
@@ -75,6 +79,21 @@ public final class EnumerationStats {
 	}
 
 	/**
+	 * @return number of searches run: more than 1 if a search went beyond its budget and was
+	 * redone with a tighter pruning policy. The other figures are those of the last search.
+	 */
+	public int getNumSearches() {
+		return numSearches;
+	}
+
+	/**
+	 * @return the pruning policy of the last search, as text; null without pruning
+	 */
+	public String getPruningPolicy() {
+		return pruningPolicy;
+	}
+
+	/**
 	 * @return true if every valid cluster set was visited: not truncated and nothing pruned
 	 */
 	public boolean isExhaustive() {
@@ -85,6 +104,8 @@ public final class EnumerationStats {
 	public String toString() {
 		return String.format("%d clusters, %d valid cluster sets, %d splits%s%s", numClusters, numValidClusterSets, numSplits,
 				truncated ? ", truncated" : "",
-				numPrunedBranches > 0 ? String.format(", %d branches pruned (mass <= %.3g)", numPrunedBranches, prunedProbabilityMass) : "");
+				numPrunedBranches > 0 ? String.format(", %d branches pruned (mass <= %.3g)", numPrunedBranches, prunedProbabilityMass) : "")
+				+ (numSearches > 1 ? String.format(", %d searches", numSearches) : "")
+				+ (pruningPolicy != null ? ", pruning: " + pruningPolicy : "");
 	}
 }

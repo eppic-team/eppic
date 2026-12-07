@@ -23,6 +23,7 @@ import eppic.EppicParams;
 import eppic.assembly.enumeration.AssemblyEnumerator;
 import eppic.assembly.enumeration.AssemblySet;
 import eppic.assembly.enumeration.EnumerationOptions;
+import eppic.assembly.enumeration.WeightPruning;
 import eppic.assembly.enumeration.EnumerationResult;
 import eppic.assembly.enumeration.EnumerationStats;
 import eppic.commons.util.CallType;
@@ -42,8 +43,40 @@ public class XtalAssemblies implements Iterable<XtalAssembly> {
 
 	private static final Logger logger = LoggerFactory.getLogger(XtalAssemblies.class);
 
-	/** Interim limit on cluster sets visited, until the search is pruned by score */
+	/** Backstop limit on cluster sets visited, should pruning not be enough */
 	public static final long DEF_MAX_CLUSTER_SETS = 1_000_000;
+
+	/*
+	 * Pruning defaults, from a geometry-only benchmark of 217 heteromers against the unpruned
+	 * enumeration: the top-scoring assembly never changed; 16 entries lost assemblies, all of them
+	 * with over 30 assemblies unpruned; the 7 entries capped at 1M cluster sets and 2 that ran out
+	 * of memory finish in under 6 minutes with at most 400 assemblies.
+	 */
+
+	/**
+	 * Pruning: cut branches weighing less than this fraction of the best split, see {@link WeightPruning}.
+	 * With the floor, about 3 choices against the cluster scores. 1e-5 lost assemblies in 53 of the
+	 * 217 heteromers, and some of the production ones of 5j11.
+	 */
+	public static final double DEF_PRUNING_EPSILON = 1e-7;
+
+	/**
+	 * Pruning: cluster probabilities are taken to be within [floor, 1 - floor] when weighing branches,
+	 * so that clusters scored 0 (no core residues) or close to 1 don't hide every assembly against them
+	 */
+	public static final double DEF_PRUNING_PROBABILITY_FLOOR = 0.01;
+
+	/**
+	 * Pruning: budget of valid cluster sets, beyond which the search is redone with a larger absolute
+	 * cut. It bounds memory: with 100000, 5it8 (420 chains in the unit cell) ran out of 4 GB.
+	 */
+	public static final long DEF_PRUNING_BUDGET_CLUSTER_SETS = 20_000;
+
+	/**
+	 * Pruning: budget of candidate assemblies (splits passing the equivalence filter), beyond which the
+	 * search is redone with a larger absolute cut. It bounds the time spent on assembly geometry.
+	 */
+	public static final int DEF_PRUNING_BUDGET_ASSEMBLIES = 500;
 
 	private final UnitCellGraph unitCellGraph;
 	private final EnumerationOptions options;
@@ -64,13 +97,34 @@ public class XtalAssemblies implements Iterable<XtalAssembly> {
 	 * relevant, or null to skip scoring
 	 */
 	public XtalAssemblies(Structure structure, List<StructureInterface> interfaces, Map<Integer, Double> clusterProbabilities) {
-		this(UnitCellGraph.build(structure, interfaces), getDefaultOptions(clusterProbabilities));
+		this(structure, interfaces, clusterProbabilities, clusterProbabilities != null);
+	}
+
+	/**
+	 * Enumerates with the default options: the search is pruned if probabilities are given.
+	 * @param structure the asymmetric unit
+	 * @param interfaces all interfaces of the crystal, with their clusters
+	 * @param clusterProbabilities probability of each interface cluster being biologically
+	 * relevant, or null for an unpruned, unscored enumeration
+	 * @param score whether the probabilities also score the assemblies, or only prune the search
+	 */
+	public XtalAssemblies(Structure structure, List<StructureInterface> interfaces, Map<Integer, Double> clusterProbabilities,
+			boolean score) {
+		this(UnitCellGraph.build(structure, interfaces), getDefaultOptions(clusterProbabilities), score);
 	}
 
 	/**
 	 * Enumerates with the given options and scores if they have cluster probabilities.
 	 */
 	public XtalAssemblies(UnitCellGraph unitCellGraph, EnumerationOptions options) {
+		this(unitCellGraph, options, options.getClusterProbabilities() != null);
+	}
+
+	/**
+	 * Enumerates with the given options.
+	 * @param score whether to score the assemblies with the options' cluster probabilities
+	 */
+	public XtalAssemblies(UnitCellGraph unitCellGraph, EnumerationOptions options, boolean score) {
 		this.unitCellGraph = unitCellGraph;
 		this.options = options;
 
@@ -105,16 +159,26 @@ public class XtalAssemblies implements Iterable<XtalAssembly> {
 		for (int i = 0; i < list.size(); i++) list.get(i).setId(i + 1);
 		this.assemblies = Collections.unmodifiableList(list);
 
-		if (options.getClusterProbabilities() != null) score();
+		if (score) {
+			if (options.getClusterProbabilities() == null) throw new IllegalArgumentException("Scoring needs cluster probabilities");
+			score();
+		}
 	}
 
 	/**
-	 * Options used by the pipeline: the interim cap on cluster sets and the probabilities, if any.
+	 * Options used by the pipeline: the backstop cap on cluster sets and, with probabilities,
+	 * pruning by {@link WeightPruning}: relative to the best split first, with an absolute cut
+	 * raised as needed to keep the search within its budget.
 	 */
 	public static EnumerationOptions getDefaultOptions(Map<Integer, Double> clusterProbabilities) {
-		return new EnumerationOptions()
+		EnumerationOptions o = new EnumerationOptions()
 				.setMaxClusterSets(DEF_MAX_CLUSTER_SETS)
 				.setClusterProbabilities(clusterProbabilities);
+		if (clusterProbabilities != null) {
+			o.setPruningPolicy(new WeightPruning(DEF_PRUNING_EPSILON, 0, DEF_PRUNING_PROBABILITY_FLOOR))
+					.setSearchBudget(DEF_PRUNING_BUDGET_CLUSTER_SETS, DEF_PRUNING_BUDGET_ASSEMBLIES);
+		}
+		return o;
 	}
 
 	private static final Comparator<XtalAssembly> ASSEMBLY_ORDER = (a0, a1) -> {

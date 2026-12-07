@@ -28,7 +28,7 @@ import eppic.model.db.PdbInfoDB;
 /**
  * Runs the whole pipeline (geometry only) and checks the assemblies in the data model against
  * the EPPIC production ones: same cluster sets, symmetries and compositions; plus the
- * annotations of the new enumeration.
+ * annotations of the new enumeration, pruned with the geometry-only cluster probabilities.
  */
 public class TestXtalAssembliesEndToEnd {
 
@@ -77,9 +77,12 @@ public class TestXtalAssembliesEndToEnd {
 			// the unit cell assembly is still there
 			assertNotNull(pdbId, pdbInfo.getAssemblies().stream().filter(AssemblyDB::isUnitCellAssembly).findFirst().orElse(null));
 
-			assertTrue(pdbId, pdbInfo.isExhaustiveAssemblyEnumeration());
+			// the search is pruned with the geometry-only probabilities: only by branches of
+			// negligible probability, which leave the production assemblies in place
 			assertFalse(pdbId, pdbInfo.isAssemblyEnumTruncated());
-			assertEquals(pdbId, 0, pdbInfo.getAssemblyEnumNumPrunedBranches());
+			assertEquals(pdbId, pdbInfo.getAssemblyEnumNumPrunedBranches() == 0, pdbInfo.isExhaustiveAssemblyEnumeration());
+			assertTrue(pdbId, pdbInfo.getAssemblyEnumPrunedProbability() >= 0);
+			assertTrue(pdbId, pdbInfo.getAssemblyEnumPrunedProbability() < 1e-3);
 			assertTrue(pdbId, pdbInfo.getAssemblyEnumNumSplits() >= pdbInfo.getValidAssemblies().size());
 			assertTrue(pdbId, pdbInfo.getAssemblyEnumNumClusterSets() >= pdbInfo.getAssemblyEnumNumSplits());
 			assertEquals(pdbId, pdbInfo.getInterfaceClusters().size(), pdbInfo.getAssemblyEnumNumClusters());

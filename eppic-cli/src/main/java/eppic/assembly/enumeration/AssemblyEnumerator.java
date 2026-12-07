@@ -3,6 +3,8 @@ package eppic.assembly.enumeration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,10 +29,12 @@ import org.jgrapht.graph.Pseudograph;
  * <p>
  * Algorithm:
  * <ol>
- * <li>A depth-first search adds clusters in increasing order. Engaging a cluster adds all its
+ * <li>A depth-first search adds clusters in a fixed order: by id, or, with cluster probabilities,
+ * most certain (p farthest from 0.5) first. Engaging a cluster adds all its
  * edges to an {@link OffsetUnionFind}; if an edge closes a cycle with non-zero net translation
  * (or a monotone constraint breaks) the cluster is skipped, and so are all supersets, which
- * can never be finite again. Every valid set is reached exactly once.</li>
+ * can never be finite again. Every valid set is reached exactly once, unless a
+ * {@link PruningPolicy} cuts its branch.</li>
  * <li>For each valid set, the split of the crystal (which nodes are together, and in which
  * cells) is keyed; sets giving the same split are merged, keeping the largest. The
  * equivalence filter is evaluated for every set.</li>
@@ -50,7 +54,7 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 	private final List<Integer> entities;
 	private final int[] maxPerEntityIdx;
 
-	/** cluster ids in search order (sorted, forbidden excluded) */
+	/** cluster ids in search order (forbidden excluded): by id, or most certain first with probabilities */
 	private final List<Integer> clusterIds;
 	/** per cluster position: edges as u, v, tx, ty, tz */
 	private final int[][] clusterEdges;
@@ -59,15 +63,27 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 	private final int[][] clusterSides;
 	/** per cluster position: probability of being biologically relevant, or null without probabilities */
 	private final double[] prob;
+	/** per cluster position: product of (1 - p) over the clusters from there on; length k + 1 */
+	private final double[] suffixOff;
+	/** the pruning policy of the current search, null for none */
+	private PruningPolicy policy;
+	/** per cluster position: probability as the pruning policy sees it (clamped to its floor), or null without a policy */
+	private double[] weightProb;
+	private double[] suffixOffWeight;
 
 	// search state
 	private OffsetUnionFind uf;
 	private long numValid;
 	private boolean truncated;
+	/** the search went beyond its budget and will be redone with a tighter policy */
+	private boolean overBudget;
+	private boolean budgeted;
+	private int numPassingSplits;
 	private long numPruned;
 	private double prunedMass;
 	private double enumeratedMass;
-	private double bestSplitMass;
+	/** largest weight of any split found so far: a lower bound on the largest split weight of the full search */
+	private double bestSplitWeight;
 	private Map<PartitionKey, PartitionGroup> groups;
 
 	public AssemblyEnumerator(Graph<V, E> lattice) {
@@ -98,7 +114,17 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 			if (options.getForbiddenClusters().contains(e.getClusterId())) continue;
 			byCluster.computeIfAbsent(e.getClusterId(), k -> new ArrayList<>()).add(e);
 		}
-		clusterIds = new ArrayList<>(byCluster.keySet());
+		Map<Integer, Double> probs = options.getClusterProbabilities();
+		if (probs == null && options.getPruningPolicy() != null) {
+			throw new IllegalArgumentException("A pruning policy needs cluster probabilities");
+		}
+		List<Integer> ids = new ArrayList<>(byCluster.keySet());
+		if (probs != null) {
+			// most certain first (p far from 0.5), so that a pruning policy cuts near the top of the tree
+			ids.sort(Comparator.comparingDouble((Integer id) -> -Math.abs(probs.getOrDefault(id, 0.5) - 0.5))
+					.thenComparingInt(id -> id));
+		}
+		clusterIds = ids;
 		int k = clusterIds.size();
 		clusterEdges = new int[k][];
 		clusterSides = new int[k][];
@@ -132,38 +158,135 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 			clusterSides[c] = sides;
 		}
 
-		Map<Integer, Double> probs = options.getClusterProbabilities();
 		if (probs == null) {
 			prob = null;
-			if (options.getPruningPolicy() != null) {
-				throw new IllegalArgumentException("A pruning policy needs cluster probabilities");
-			}
+			suffixOff = null;
 		} else {
 			prob = new double[k];
 			for (int c = 0; c < k; c++) prob[c] = probs.getOrDefault(clusterIds.get(c), 0.5);
+			suffixOff = suffixOff(prob);
 		}
+	}
+
+	private void setPolicy(PruningPolicy p) {
+		policy = p;
+		if (p == null) {
+			weightProb = null;
+			suffixOffWeight = null;
+		} else {
+			double floor = p.getProbabilityFloor();
+			weightProb = new double[prob.length];
+			for (int c = 0; c < prob.length; c++) weightProb[c] = Math.min(Math.max(prob[c], floor), 1 - floor);
+			suffixOffWeight = suffixOff(weightProb);
+		}
+	}
+
+	private static double[] suffixOff(double[] p) {
+		double[] s = new double[p.length + 1];
+		s[p.length] = 1;
+		for (int c = p.length - 1; c >= 0; c--) s[c] = s[c + 1] * (1 - p[c]);
+		return s;
 	}
 
 	/**
 	 * Run the enumeration.
 	 */
 	public EnumerationResult<V, E> enumerate() {
-		uf = new OffsetUnionFind(nodeEntity, entities.size());
-		numValid = 0;
-		truncated = false;
-		numPruned = 0;
-		prunedMass = prob == null ? Double.NaN : 0;
-		enumeratedMass = prob == null ? Double.NaN : 0;
-		bestSplitMass = 0;
-		groups = new LinkedHashMap<>();
-
-		search(0, new BitSet(), 1.0);
+		PruningPolicy p = options.getPruningPolicy();
+		int numSearches = 0;
+		while (true) {
+			setPolicy(p);
+			budgeted = p != null && p.tighter() != null
+					&& (options.getBudgetClusterSets() > 0 || options.getBudgetPassingSplits() > 0);
+			numSearches++;
+			runSearch();
+			if (!overBudget) break;
+			p = p.tighter();
+		}
+		if (numPruned > 0 || truncated) completeRepresentatives();
 
 		List<AssemblySet<V, E>> sets = new ArrayList<>();
 		for (PartitionGroup g : groups.values()) sets.add(buildAssemblySet(g));
 		EnumerationStats stats = new EnumerationStats(clusterIds.size(), numValid, sets.size(), truncated, numPruned,
-				prunedMass, enumeratedMass);
-		return new EnumerationResult<>(sets, stats, clusterIds);
+				prunedMass, enumeratedMass, numSearches, policy == null ? null : policy.toString());
+		List<Integer> sortedIds = new ArrayList<>(clusterIds);
+		Collections.sort(sortedIds);
+		return new EnumerationResult<>(sets, stats, sortedIds);
+	}
+
+	private void runSearch() {
+		uf = new OffsetUnionFind(nodeEntity, entities.size());
+		numValid = 0;
+		truncated = false;
+		overBudget = false;
+		numPassingSplits = 0;
+		numPruned = 0;
+		prunedMass = prob == null ? Double.NaN : 0;
+		enumeratedMass = prob == null ? Double.NaN : 0;
+		bestSplitWeight = policy == null ? 0 : greedySetWeight();
+		groups = new LinkedHashMap<>();
+		search(0, new BitSet(), 1.0, 1.0);
+	}
+
+	/**
+	 * After an incomplete search, the largest cluster set of a split may lie in a branch that was
+	 * not visited. The sets giving one split are closed under union, so the largest one is the
+	 * found set plus every cluster whose edges all fall within the split's assemblies: extend the
+	 * representatives to it, so that a split is reported under the same clusters as by an
+	 * exhaustive search. The largest passing set is extended too, greedily, within it.
+	 */
+	private void completeRepresentatives() {
+		for (PartitionGroup g : groups.values()) {
+			uf = new OffsetUnionFind(nodeEntity, entities.size());
+			for (int c = g.largest.nextSetBit(0); c >= 0; c = g.largest.nextSetBit(c + 1)) engage(c);
+			BitSet union = (BitSet) g.largest.clone();
+			for (int c = 0; c < clusterIds.size(); c++) {
+				if (union.get(c)) continue;
+				int mark = uf.mark();
+				boolean within = true;
+				int[] es = clusterEdges[c];
+				for (int j = 0; j < es.length && within; j += 5) {
+					within = uf.addEdge(es[j], es[j + 1], es[j + 2], es[j + 3], es[j + 4]) == OffsetUnionFind.AddResult.CYCLE_OK;
+				}
+				uf.rollback(mark);
+				if (within) union.set(c);
+			}
+			if (union.equals(g.largest)) continue;
+			g.largest = union;
+			g.largestPasses = passesEquivalence(union);
+			if (g.largestPasses) {
+				g.largestPassing = union;
+			} else if (g.largestPassing != null) {
+				BitSet passing = (BitSet) g.largestPassing.clone();
+				for (int c = union.nextSetBit(0); c >= 0; c = union.nextSetBit(c + 1)) {
+					if (passing.get(c)) continue;
+					passing.set(c);
+					if (!passesEquivalence(passing)) passing.clear(c);
+				}
+				g.largestPassing = passing;
+			}
+		}
+	}
+
+	/**
+	 * A starting bound for pruning: the weight of the valid set built by engaging, in search
+	 * order, every cluster with p above 0.5 that keeps the set valid. A set's weight is at most
+	 * that of its split, so this is at most the largest split weight.
+	 */
+	private double greedySetWeight() {
+		uf = new OffsetUnionFind(nodeEntity, entities.size());
+		double w = 1;
+		for (int c = 0; c < clusterIds.size(); c++) {
+			boolean on = false;
+			if (weightProb[c] > 0.5) {
+				int mark = uf.mark();
+				on = engage(c);
+				if (!on) uf.rollback(mark);
+			}
+			w *= on ? weightProb[c] : 1 - weightProb[c];
+		}
+		uf = new OffsetUnionFind(nodeEntity, entities.size());
+		return w;
 	}
 
 	/**
@@ -199,27 +322,33 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 	 * @param prefix with probabilities: product of p over the clusters in current and of
 	 * (1 - p) over the clusters before next that are not in current. It is also the total
 	 * mass of all sets in this branch (current plus any clusters from next on).
+	 * @param weight the same as prefix with the probabilities the pruning policy sees
 	 */
-	private void search(int next, BitSet current, double prefix) {
-		if (!record(current, prefix, next)) return;
+	private void search(int next, BitSet current, double prefix, double weight) {
+		if (!record(current, prefix, weight, next)) return;
 		double running = prefix;
+		double runningWeight = weight;
 		for (int c = next; c < clusterIds.size(); c++) {
 			double childPrefix = prob == null ? 1.0 : running * prob[c];
 			if (prob != null) running *= 1 - prob[c];
-			PruningPolicy policy = options.getPruningPolicy();
-			if (policy != null && policy.prune(childPrefix, bestSplitMass)) {
-				numPruned++;
-				prunedMass += childPrefix;
-				continue;
+			double childWeight = 1.0;
+			if (policy != null) {
+				childWeight = runningWeight * weightProb[c];
+				runningWeight *= 1 - weightProb[c];
+				if (policy.prune(childWeight, bestSplitWeight)) {
+					numPruned++;
+					prunedMass += childPrefix;
+					continue;
+				}
 			}
 			int mark = uf.mark();
 			if (engage(c)) {
 				current.set(c);
-				search(c + 1, current, childPrefix);
+				search(c + 1, current, childPrefix, childWeight);
 				current.clear(c);
 			}
 			uf.rollback(mark);
-			if (truncated) return;
+			if (truncated || overBudget) return;
 		}
 	}
 
@@ -257,9 +386,13 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 	 * Record the current valid set.
 	 * @return false if the search must stop
 	 */
-	private boolean record(BitSet current, double prefix, int next) {
+	private boolean record(BitSet current, double prefix, double weight, int next) {
 		if (options.getMaxClusterSets() > 0 && numValid >= options.getMaxClusterSets()) {
 			truncated = true;
+			return false;
+		}
+		if (budgeted && options.getBudgetClusterSets() > 0 && numValid >= options.getBudgetClusterSets()) {
+			overBudget = true;
 			return false;
 		}
 		numValid++;
@@ -270,19 +403,27 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 		g.count++;
 		if (prob != null) {
 			// clusters from next on are all off for this set
-			double m = prefix;
-			for (int c = next; c < prob.length; c++) m *= 1 - prob[c];
+			double m = prefix * suffixOff[next];
 			g.mass += m;
 			if (passes) g.passingMass += m;
 			enumeratedMass += m;
-			bestSplitMass = Math.max(bestSplitMass, g.mass);
+		}
+		if (policy != null) {
+			// group weights only grow, so the best one is a lower bound on the final best
+			g.weight += weight * suffixOffWeight[next];
+			bestSplitWeight = Math.max(bestSplitWeight, g.weight);
 		}
 		if (g.largest == null || copy.cardinality() > g.largest.cardinality()) {
 			g.largest = copy;
 			g.largestPasses = passes;
 		}
+		if (passes && g.largestPassing == null) numPassingSplits++;
 		if (passes && (g.largestPassing == null || copy.cardinality() > g.largestPassing.cardinality())) {
 			g.largestPassing = copy;
+		}
+		if (budgeted && options.getBudgetPassingSplits() > 0 && numPassingSplits > options.getBudgetPassingSplits()) {
+			overBudget = true;
+			return false;
 		}
 		if (options.isKeepAllClusterSets()) g.all.add(copy);
 		return true;
@@ -372,7 +513,11 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 			offsets.computeIfAbsent(anchor, a -> new LinkedHashMap<>())
 					.put(v, new CellTranslation(key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]));
 		}
-		for (int c = clusters.nextSetBit(0); c >= 0; c = clusters.nextSetBit(c + 1)) {
+		// clusters in id order, whatever the search order
+		List<Integer> positions = new ArrayList<>();
+		for (int c = clusters.nextSetBit(0); c >= 0; c = clusters.nextSetBit(c + 1)) positions.add(c);
+		positions.sort(Comparator.comparingInt(clusterIds::get));
+		for (int c : positions) {
 			for (E e : clusterEdgeObjects.get(c)) {
 				V s = lattice.getEdgeSource(e);
 				V t = lattice.getEdgeTarget(e);
@@ -419,6 +564,7 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 		BitSet largestPassing;
 		double mass;
 		double passingMass;
+		double weight;
 		final List<BitSet> all = new ArrayList<>();
 
 		PartitionGroup(PartitionKey key) {

@@ -368,6 +368,220 @@ public class AssemblyEnumeratorTest {
 		}
 	}
 
+	/**
+	 * Relative pruning visits every valid cluster set weighing at least epsilon times the best
+	 * split weight (with clamped probabilities), so it keeps the heaviest splits; it only
+	 * drops splits and mass, and records what it drops.
+	 */
+	@Test
+	public void testRelativePruningKeepsHeavySplits() {
+		Random rnd = new Random(7);
+		int numPrunedTrials = 0;
+		for (int trial = 0; trial < 400; trial++) {
+			TestLattice l = new TestLattice();
+			int n = 2 + rnd.nextInt(6);
+			List<Vertex> vs = new ArrayList<>();
+			for (int i = 0; i < n; i++) vs.add(l.v("C" + (i % 3), i / 3, 1 + rnd.nextInt(2)));
+			int k = 3 + rnd.nextInt(8);
+			Map<Integer, Double> probs = new HashMap<>();
+			for (int c = 1; c <= k; c++) {
+				// include exact 0 and 1 as the geometry-only probabilities have them
+				int r = rnd.nextInt(4);
+				probs.put(c, r == 0 ? 0.0 : r == 1 ? 1.0 : rnd.nextDouble());
+				int ne = 1 + rnd.nextInt(2);
+				for (int j = 0; j < ne; j++) {
+					Vertex u = vs.get(rnd.nextInt(n)), w = vs.get(rnd.nextInt(n));
+					int x = rnd.nextInt(3) - 1, y = rnd.nextInt(3) - 1, z = rnd.nextInt(3) - 1;
+					if (rnd.nextBoolean()) { x = 0; y = 0; z = 0; }
+					l.add(u, w, c, x, y, z, rnd.nextBoolean());
+				}
+			}
+			double eps = 0.01, floor = 0.05;
+			EnumerationResult<Vertex, Edge> full = run(l, new EnumerationOptions().setClusterProbabilities(probs));
+			EnumerationResult<Vertex, Edge> pr = run(l, new EnumerationOptions().setClusterProbabilities(probs)
+					.setPruningPolicy(new WeightPruning(eps, 0, floor)));
+
+			// brute force: split of every valid set, with its clamped weight
+			Map<List<Integer>, Double> weightBySplit = new HashMap<>();
+			Map<Set<Integer>, Double> weightBySet = new HashMap<>();
+			Map<Set<Integer>, List<Integer>> splitOfSet = new HashMap<>();
+			for (int mask = 0; mask < (1 << k); mask++) {
+				Set<Integer> set = new TreeSet<>();
+				double w = 1;
+				for (int c = 1; c <= k; c++) {
+					boolean on = (mask & (1 << (c - 1))) != 0;
+					if (on) set.add(c);
+					double p = Math.min(Math.max(probs.get(c), floor), 1 - floor);
+					w *= on ? p : 1 - p;
+				}
+				List<Integer> split = bruteSplit(l, vs, set, 0);
+				if (split == null) continue;
+				weightBySplit.merge(split, w, Double::sum);
+				weightBySet.put(set, w);
+				splitOfSet.put(set, split);
+			}
+			double best = weightBySplit.values().stream().mapToDouble(d -> d).max().getAsDouble();
+
+			Map<List<Integer>, AssemblySet<Vertex, Edge>> fullBySplit = new HashMap<>();
+			for (AssemblySet<Vertex, Edge> s : full.getAssemblySets()) fullBySplit.put(bruteSplit(l, vs, s.getEngagedClusters(), 0), s);
+			Set<List<Integer>> kept = new HashSet<>();
+			for (AssemblySet<Vertex, Edge> s : pr.getAssemblySets()) {
+				List<Integer> split = bruteSplit(l, vs, s.getEngagedClusters(), 0);
+				kept.add(split);
+				// pruning only removes mass
+				assertTrue("trial " + trial, fullBySplit.containsKey(split));
+				assertTrue("trial " + trial, s.getProbabilityMass() <= fullBySplit.get(split).getProbabilityMass() + 1e-12);
+				// and a split keeps its largest cluster set even if the search did not reach it
+				assertEquals("trial " + trial, fullBySplit.get(split).getEngagedClusters(), s.getEngagedClusters());
+			}
+			for (Map.Entry<Set<Integer>, Double> e : weightBySet.entrySet()) {
+				if (e.getValue() >= eps * best) {
+					assertTrue("trial " + trial + " lost " + e.getKey(), kept.contains(splitOfSet.get(e.getKey())));
+				}
+			}
+			// the heaviest split is always kept
+			List<Integer> top = weightBySplit.entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
+			assertTrue("trial " + trial, kept.contains(top));
+
+			EnumerationStats st = pr.getStats();
+			double total = full.getStats().getEnumeratedProbabilityMass();
+			assertTrue(st.getEnumeratedProbabilityMass() <= total + 1e-12);
+			assertTrue(st.getEnumeratedProbabilityMass() + st.getPrunedProbabilityMass() >= total - 1e-12);
+			assertEquals(st.getNumPrunedBranches() == 0, st.isExhaustive());
+			if (st.getNumPrunedBranches() > 0) numPrunedTrials++;
+			assertEquals(full.getClusterIds(), pr.getClusterIds());
+		}
+		assertTrue(numPrunedTrials > 50);
+	}
+
+	/**
+	 * Many independent clusters: exhaustive enumeration gives 2^k splits; pruning keeps those
+	 * that go against few of the scores, whatever the cluster ids' order.
+	 */
+	@Test
+	public void testRelativePruningCutsExplosion() {
+		TestLattice l = new TestLattice();
+		int k = 12;
+		Map<Integer, Double> probs = new HashMap<>();
+		for (int c = 1; c <= k; c++) {
+			Vertex a = l.v("A" + c, 0, 2 * c), b = l.v("B" + c, 0, 2 * c + 1);
+			l.hetero(a, b, c, 0, 0, 0);
+			// two likely clusters among unlikely ones, not at the start of the id order
+			probs.put(c, c == 5 || c == 9 ? 0.9 : 0.0);
+		}
+		EnumerationResult<Vertex, Edge> full = run(l, new EnumerationOptions().setClusterProbabilities(probs));
+		assertEquals(1 << k, full.getAssemblySets().size());
+		assertTrue(full.getStats().isExhaustive());
+
+		EnumerationResult<Vertex, Edge> pr = run(l, new EnumerationOptions().setClusterProbabilities(probs)
+				.setPruningPolicy(new WeightPruning(1e-3, 0, 0.01)));
+		Set<Set<Integer>> found = engagedSets(pr);
+		// at least the sets weighing 1e-3 of the best: up to one unlikely cluster on and one likely off,
+		// or no unlikely cluster on and any of the likely ones
+		for (Set<Integer> likely : List.of(s(), s(5), s(9), s(5, 9))) {
+			assertTrue(found.contains(likely));
+		}
+		for (int c = 1; c <= k; c++) {
+			if (c == 5 || c == 9) continue;
+			assertTrue(found.contains(s(c, 5, 9)));
+			assertTrue(found.contains(s(c, 5)));
+			assertTrue(found.contains(s(c, 9)));
+		}
+		// but no two unlikely clusters together
+		for (Set<Integer> f : found) {
+			assertTrue(f.toString(), f.stream().filter(c -> c != 5 && c != 9).count() <= 1);
+		}
+		EnumerationStats st = pr.getStats();
+		assertFalse(st.isExhaustive());
+		assertFalse(st.isTruncated());
+		assertTrue(st.getNumPrunedBranches() > 0);
+		// the unlikely clusters have p = 0: the dropped sets have no mass at all
+		assertEquals(0, st.getPrunedProbabilityMass(), 1e-12);
+		assertEquals(full.getStats().getEnumeratedProbabilityMass(), st.getEnumeratedProbabilityMass(), 1e-12);
+		assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12), pr.getClusterIds());
+	}
+
+	@Test
+	public void testRelativePruningWithoutFloorDropsZeroProbability() {
+		TestLattice l = new TestLattice();
+		Vertex a0 = l.v("A", 0, 1), a1 = l.v("A", 1, 1);
+		l.iso(a0, a1, 1, 0, 0, 0);
+		l.iso(a0, a1, 2, 0, 0, 1);
+		Map<Integer, Double> probs = Map.of(1, 0.0, 2, 0.6);
+		EnumerationResult<Vertex, Edge> noFloor = run(l, new EnumerationOptions().setClusterProbabilities(probs)
+				.setPruningPolicy(new WeightPruning(1e-6, 0, 0)));
+		assertEquals(Set.of(s(), s(2)), engagedSets(noFloor));
+		assertEquals(1, noFloor.getStats().getNumPrunedBranches());
+		EnumerationResult<Vertex, Edge> floor = run(l, new EnumerationOptions().setClusterProbabilities(probs)
+				.setPruningPolicy(new WeightPruning(1e-6, 0, 0.01)));
+		assertEquals(Set.of(s(), s(1), s(2)), engagedSets(floor));
+		assertTrue(floor.getStats().isExhaustive());
+	}
+
+	/**
+	 * Probability spread over many splits: relative pruning alone keeps nearly all of them, and
+	 * the search budget redoes the search with larger absolute cuts until it fits. The result is
+	 * that of a single search with the last policy.
+	 */
+	@Test
+	public void testSearchBudgetTightensPruning() {
+		TestLattice l = new TestLattice();
+		int k = 14;
+		Map<Integer, Double> probs = new HashMap<>();
+		for (int c = 1; c <= k; c++) {
+			Vertex a = l.v("A" + c, 0, 2 * c), b = l.v("B" + c, 0, 2 * c + 1);
+			l.hetero(a, b, c, 0, 0, 0);
+			probs.put(c, 0.2 + 0.02 * c);
+		}
+		PruningPolicy start = new WeightPruning(1e-7, 0, 0.01);
+		EnumerationResult<Vertex, Edge> relOnly = run(l, new EnumerationOptions().setClusterProbabilities(probs)
+				.setPruningPolicy(start));
+		assertTrue(relOnly.getAssemblySets().size() > 10000);
+
+		EnumerationResult<Vertex, Edge> r = run(l, new EnumerationOptions().setClusterProbabilities(probs)
+				.setPruningPolicy(start).setSearchBudget(100000, 200));
+		EnumerationStats st = r.getStats();
+		assertTrue(st.getNumSearches() > 1);
+		assertTrue(r.getAssemblySets().size() <= 200);
+		assertFalse(st.isTruncated());
+		assertFalse(st.isExhaustive());
+		PruningPolicy last = start;
+		for (int i = 1; i < st.getNumSearches(); i++) last = last.tighter();
+		assertEquals(last.toString(), st.getPruningPolicy());
+		double delta = ((WeightPruning) last).getDelta();
+		assertTrue(delta > 0);
+		// branches at one depth are disjoint: at most k / delta sets
+		assertTrue(st.getNumValidClusterSets() <= k / delta + 1);
+
+		EnumerationResult<Vertex, Edge> direct = run(l, new EnumerationOptions().setClusterProbabilities(probs)
+				.setPruningPolicy(last));
+		assertEquals(engagedSets(direct), engagedSets(r));
+		assertEquals(direct.getStats().getNumValidClusterSets(), st.getNumValidClusterSets());
+		assertEquals(direct.getStats().getPrunedProbabilityMass(), st.getPrunedProbabilityMass(), 1e-12);
+		// one step looser would not have fitted
+		PruningPolicy previous = start;
+		for (int i = 2; i < st.getNumSearches(); i++) previous = previous.tighter();
+		assertTrue(run(l, new EnumerationOptions().setClusterProbabilities(probs).setPruningPolicy(previous))
+				.getAssemblySets().size() > 200);
+
+		// the heaviest split, all clusters off, is still there
+		assertTrue(engagedSets(r).contains(s()));
+	}
+
+	@Test
+	public void testWeightPruningTighter() {
+		PruningPolicy p = new WeightPruning(1e-7, 0, 0.01);
+		List<Double> deltas = new ArrayList<>();
+		while ((p = p.tighter()) != null) deltas.add(((WeightPruning) p).getDelta());
+		assertEquals(6, deltas.size());
+		assertEquals(WeightPruning.FIRST_DELTA, deltas.get(0), 1e-15);
+		assertEquals(WeightPruning.MAX_DELTA, deltas.get(5), 1e-12);
+		WeightPruning w = new WeightPruning(1e-2, 1e-4, 0.01);
+		assertTrue(w.prune(0.9e-4, 0));
+		assertFalse(w.prune(2e-4, 0.01));
+		assertTrue(w.prune(2e-4, 0.1));
+	}
+
 	@Test
 	public void testDisjointFlag() {
 		TestLattice l = new TestLattice();

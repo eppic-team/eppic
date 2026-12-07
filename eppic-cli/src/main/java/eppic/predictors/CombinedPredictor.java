@@ -223,16 +223,7 @@ public class CombinedPredictor implements InterfaceTypePredictor {
 	private double calcProbability() {
 		
 		if (ecsp.getCall() == CallType.NO_PREDICTION) {
-			// The NOPRED is due to the lack of homologs
-			if (gp.getScore() > 0) {
-				return 1 / (1 + Math.exp(-(EppicParams.LOGIT_INTERSECT + 
-						EppicParams.LOGIT_GM_COEFFICIENT * gp.getScore() + 
-						EppicParams.LOGIT_CS_COEFFICIENT * EppicParams.LOGIT_CS_NOPRED)));
-			} 
-			// The NOPRED is due to the lack of core residues
-			else {
-				return 0;
-			}
+			return calcProbabilityNoEvol(gp.getScore());
 		} else {
 			return 1 / (1 + Math.exp(-(EppicParams.LOGIT_INTERSECT + 
 					EppicParams.LOGIT_GM_COEFFICIENT * gp.getScore() + 
@@ -240,6 +231,22 @@ public class CombinedPredictor implements InterfaceTypePredictor {
 		}
 	}
 	
+	/**
+	 * The probability of BIO without an evolutionary score, i.e. with the most uncertain one
+	 * ({@link EppicParams#LOGIT_CS_NOPRED}), as when there are no homologs.
+	 * @param gmScore the geometry score: number of core residues (averaged over a cluster for a cluster)
+	 * @return the probability, 0 without core residues
+	 */
+	public static double calcProbabilityNoEvol(double gmScore) {
+		if (gmScore > 0) {
+			return 1 / (1 + Math.exp(-(EppicParams.LOGIT_INTERSECT + 
+					EppicParams.LOGIT_GM_COEFFICIENT * gmScore + 
+					EppicParams.LOGIT_CS_COEFFICIENT * EppicParams.LOGIT_CS_NOPRED)));
+		}
+		// no core residues
+		return 0;
+	}
+
 	private String getPairInteractionsString(List<AtomContact> pairs) {
 		String msg = "";
 		
