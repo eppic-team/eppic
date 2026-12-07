@@ -50,7 +50,7 @@ public class XtalAssemblies implements Iterable<XtalAssembly> {
 	 * Pruning defaults, from a geometry-only benchmark of 217 heteromers against the unpruned
 	 * enumeration: the top-scoring assembly never changed; 16 entries lost assemblies, all of them
 	 * with over 30 assemblies unpruned; the 7 entries capped at 1M cluster sets and 2 that ran out
-	 * of memory finish in under 6 minutes with at most 400 assemblies.
+	 * of memory finish in under 5 minutes with at most 39 assemblies.
 	 */
 
 	/**
@@ -75,8 +75,9 @@ public class XtalAssemblies implements Iterable<XtalAssembly> {
 	/**
 	 * Pruning: budget of candidate assemblies (splits passing the equivalence filter), beyond which the
 	 * search is redone with a larger absolute cut. It bounds the time spent on assembly geometry.
+	 * 500 kept 891 more of the 7892 unpruned assemblies of the benchmark, in similar time.
 	 */
-	public static final int DEF_PRUNING_BUDGET_ASSEMBLIES = 500;
+	public static final int DEF_PRUNING_BUDGET_ASSEMBLIES = 200;
 
 	private final UnitCellGraph unitCellGraph;
 	private final EnumerationOptions options;
