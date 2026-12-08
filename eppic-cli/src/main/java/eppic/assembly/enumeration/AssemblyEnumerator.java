@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 
 import org.jgrapht.Graph;
 import org.jgrapht.graph.Pseudograph;
@@ -484,19 +485,21 @@ public class AssemblyEnumerator<V extends ChainVertex, E extends InterfaceEdge> 
 	}
 
 	private AssemblySet<V, E> buildAssemblySet(PartitionGroup g) {
-		List<Assembly<V, E>> assemblies = buildAssemblies(g.key.data, g.largest);
-		List<Assembly<V, E>> passingAssemblies = null;
-		if (g.largestPassing != null) {
-			passingAssemblies = g.largestPassing.equals(g.largest) ? assemblies : buildAssemblies(g.key.data, g.largestPassing);
-		}
+		// built on demand: most splits of a large search are never looked at
+		int[] key = g.key.data;
+		BitSet largest = g.largest;
+		BitSet largestPassing = g.largestPassing;
+		boolean sameAsLargest = largestPassing != null && largestPassing.equals(largest);
+		Supplier<List<Assembly<V, E>>> passingAssemblies = largestPassing == null || sameAsLargest ? null
+				: () -> buildAssemblies(key, largestPassing);
 		List<SortedSet<Integer>> all = null;
 		if (options.isKeepAllClusterSets()) {
 			all = new ArrayList<>();
 			for (BitSet b : g.all) all.add(toIds(b));
 		}
 		return new AssemblySet<>(toIds(g.largest), g.largestPasses,
-				g.largestPassing == null ? null : toIds(g.largestPassing), g.count, all, assemblies, passingAssemblies,
-				g.mass, g.passingMass);
+				g.largestPassing == null ? null : toIds(g.largestPassing), g.count, all,
+				() -> buildAssemblies(key, largest), passingAssemblies, sameAsLargest, g.mass, g.passingMass);
 	}
 
 	/**
