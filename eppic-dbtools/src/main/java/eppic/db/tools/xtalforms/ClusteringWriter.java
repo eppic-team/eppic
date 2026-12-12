@@ -24,7 +24,7 @@ public interface ClusteringWriter extends Closeable {
     }
 
     /**
-     * @return one record per entry of the group, sorted by entry id
+     * @return one record per entry of the set, sorted by entry id
      */
     static List<CrystalFormMemberDB> toCrystalFormMembers(GroupClustering clustering) {
         List<CrystalFormMemberDB> records = new ArrayList<>();
@@ -33,6 +33,7 @@ public interface ClusteringWriter extends Closeable {
                 CrystalFormMemberDB r = new CrystalFormMemberDB();
                 r.setEntryId(entry.getEntryId());
                 r.setLevel(clustering.getLevel());
+                r.setGrouping(clustering.getGrouping().label());
                 r.setGroupId(clustering.getGroupId());
                 r.setCrystalFormId(cf.id());
                 r.setCrystalFormSize(cf.members().size());
@@ -46,7 +47,7 @@ public interface ClusteringWriter extends Closeable {
     }
 
     /**
-     * @return one record per interface cluster above the minimum area of each entry of the group,
+     * @return one record per interface cluster above the minimum area of each entry of the set,
      * sorted by global interface cluster id, then entry id and interface cluster id
      */
     static List<GlobalInterfaceClusterMemberDB> toInterfaceClusterMembers(GroupClustering clustering) {
@@ -58,6 +59,7 @@ public interface ClusteringWriter extends Closeable {
                 r.setInterfaceClusterId(interf.getInterfaceClusterId());
                 r.setInterfaceId(interf.getInterfaceId());
                 r.setLevel(clustering.getLevel());
+                r.setGrouping(clustering.getGrouping().label());
                 r.setGroupId(clustering.getGroupId());
                 r.setCrystalFormId(clustering.getCrystalForm(interf.getEntryId()).id());
                 r.setGlobalInterfaceClusterId(gic.id());

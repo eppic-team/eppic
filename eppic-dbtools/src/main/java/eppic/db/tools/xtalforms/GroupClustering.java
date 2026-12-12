@@ -6,8 +6,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The crystal forms and global interface clusters of the entries of one sequence identity group,
- * as computed by {@link CrystalFormClusterer}.
+ * The crystal forms and global interface clusters of one set of entries, as computed by
+ * {@link CrystalFormClusterer}: those with one composition, or those with an entity in one sequence
+ * identity group, depending on the {@link Grouping}.
  */
 public final class GroupClustering {
 
@@ -28,15 +29,17 @@ public final class GroupClustering {
     public record GlobalInterfaceCluster(int id, List<LatticeInterface> members, int numCrystalForms) {}
 
     private final int level;
+    private final Grouping grouping;
     private final String groupId;
     private final List<LatticeEntry> entries;
     private final List<CrystalForm> crystalForms;
     private final List<GlobalInterfaceCluster> interfaceClusters;
     private final Map<String, CrystalForm> crystalFormOfEntry = new HashMap<>();
 
-    GroupClustering(int level, String groupId, List<LatticeEntry> entries,
+    GroupClustering(int level, Grouping grouping, String groupId, List<LatticeEntry> entries,
                     List<CrystalForm> crystalForms, List<GlobalInterfaceCluster> interfaceClusters) {
         this.level = level;
+        this.grouping = grouping;
         this.groupId = groupId;
         this.entries = Collections.unmodifiableList(entries);
         this.crystalForms = Collections.unmodifiableList(crystalForms);
@@ -56,14 +59,22 @@ public final class GroupClustering {
     }
 
     /**
-     * @return the group id, only meaningful within the PDB release it was taken from
+     * @return how the entries were put together
+     */
+    public Grouping getGrouping() {
+        return grouping;
+    }
+
+    /**
+     * @return the id of the set of entries: a composition id (see {@link Grouping#compositionOf}) or
+     * a group id. Group ids are only meaningful within the PDB release they were taken from
      */
     public String getGroupId() {
         return groupId;
     }
 
     /**
-     * @return the entries with an entity in the group, sorted by id
+     * @return the entries of the set, sorted by id
      */
     public List<LatticeEntry> getEntries() {
         return entries;

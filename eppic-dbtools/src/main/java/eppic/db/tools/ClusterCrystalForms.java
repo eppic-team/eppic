@@ -9,6 +9,7 @@ import eppic.db.tools.xtalforms.DataApiEntityGroupSource;
 import eppic.db.tools.xtalforms.EntityGroup;
 import eppic.db.tools.xtalforms.EntityGroupSource;
 import eppic.db.tools.xtalforms.GroupClustering;
+import eppic.db.tools.xtalforms.Grouping;
 import eppic.db.tools.xtalforms.LatticeComparison;
 import eppic.db.tools.xtalforms.LatticeEntry;
 import eppic.db.tools.xtalforms.LatticeInterface;
@@ -33,10 +34,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Clusters the crystallographic entries in the eppic db into crystal forms, per sequence
- * identity group of their entities, by how similar their lattices are: how many of their
- * interfaces are the same, by the overlap of their contacts. Interfaces are clustered across the
- * entries of each group too, which tells for each interface in how many crystal forms it appears.
+ * Clusters the crystallographic entries in the eppic db into crystal forms, by how similar their
+ * lattices are: how many of their interfaces are the same, by the overlap of their contacts.
+ * Entries are compared all against all within sets: by default the entries with the same
+ * composition, or with -e the entries with an entity in the same sequence identity group (see
+ * {@link Grouping}). Interfaces are clustered across the entries of each set too, which tells for
+ * each interface in how many crystal forms it appears.
  * <p>
  * The sequence identity groups come from the RCSB PDB Data API. Residues of different entries are
  * compared through alignments of the sequences of each group to a hub sequence (see
@@ -55,10 +58,12 @@ public class ClusterCrystalForms {
 
     public static void main(String[] args) {
         String help = "Usage: ClusterCrystalForms\n" +
-                " -i <string> : PDB id and author chain id, e.g. 4hhbA: the entries in the sequence identity group of\n" +
-                "               the chain's entity are clustered. The chain can be left out if the entry has one group\n" +
-                " -A          : cluster all entries in the db, in all their groups (ignores -i). Only entries with\n" +
+                " -i <string> : PDB id: the entries with the same composition as it are clustered. With -e, PDB id and\n" +
+                "               author chain id, e.g. 4hhbA: the entries with an entity in the sequence identity group\n" +
+                "               of the chain's entity are clustered (the chain can be left out if the entry has one group)\n" +
+                " -A          : cluster all entries in the db, in all their sets (ignores -i). Only entries with\n" +
                 "               contacts stored can be clustered, the others are left out\n" +
+                " [-e]        : put entries in sets by entity instead of by composition, see below\n" +
                 " [-l <int>]  : sequence identity level of the groups, one of " + new TreeSet<>(DataApiEntityGroupSource.LEVELS) +
                 ". Default " + DEFAULT_LEVEL + "\n" +
                 " [-c <float>]: contact overlap score cutoff for 2 interfaces to be the same. Default " +
@@ -70,15 +75,31 @@ public class ClusterCrystalForms {
                 " [-o <dir>]  : write the results to tab separated files " + TsvClusteringWriter.CRYSTAL_FORMS_FILE +
                 " and " + TsvClusteringWriter.INTERFACE_CLUSTERS_FILE + " in this dir\n" +
                 " [-M]        : write the results to the db (collections CrystalFormMember and GlobalInterfaceClusterMember).\n" +
-                "               With -A all previous results at the level are replaced, otherwise those of the group\n" +
-                " [-d]        : print debug output: the lattice overlap matrix of small groups\n" +
+                "               With -A all previous results at the level and grouping are replaced, otherwise those of\n" +
+                "               the set clustered\n" +
+                " [-d]        : print debug output: the lattice overlap matrix of small sets\n" +
                 " [-u <url>]  : base URL of the RCSB PDB Data API. Default " + DataApiEntityGroupSource.DEFAULT_BASE_URL + "\n" +
                 " [-g <file>] : the db config file. Default " + DbPropertiesReader.DEFAULT_CONFIG_FILE + "\n" +
                 "               The db user and password are read from env variables " + MongoUtils.MONGO_USER_ENV_VAR +
-                " and " + MongoUtils.MONGO_PASSWORD_ENV_VAR + "\n";
+                " and " + MongoUtils.MONGO_PASSWORD_ENV_VAR + "\n" +
+                "\n" +
+                "Entries are compared all against all within sets, and each set is clustered on its own:\n" +
+                " - By composition (default): a set is the entries with the same composition, i.e. whose entities are\n" +
+                "   in the same sequence identity groups, whatever the number of copies. Entities in no group (short\n" +
+                "   peptides, nucleic acids) don't count, though their interfaces are still compared, by exact sequence.\n" +
+                "   Each entry is in one set and gets one crystal form, and only entries with the same components,\n" +
+                "   the ones that can have the same lattice, end up together.\n" +
+                " - By entity (-e): a set is the entries with an entity in one sequence identity group, whatever else\n" +
+                "   they contain, so heteromers and complexes are clustered once per group of their entities. It is\n" +
+                "   useful to follow one protein across crystals of different composition: whether its interfaces\n" +
+                "   recur in its crystals alone and in complex (e.g. free trypsin and trypsin with BPTI), or along\n" +
+                "   series with varying partners (e.g. antibodies, nanobodies, chaperones), which by composition\n" +
+                "   would be split into many small sets. It is slower: e.g. ribosomes are clustered once per group\n" +
+                "   of their proteins, about 50 times.\n";
 
         String entryString = null;
         boolean all = false;
+        Grouping grouping = Grouping.COMPOSITION;
         int level = DEFAULT_LEVEL;
         double coCutoff = CrystalFormClusterer.DEFAULT_CO_CUTOFF;
         double minArea = CrystalFormClusterer.DEFAULT_MIN_AREA;
@@ -89,12 +110,13 @@ public class ClusterCrystalForms {
         String dataApiUrl = DataApiEntityGroupSource.DEFAULT_BASE_URL;
         File configFile = DbPropertiesReader.DEFAULT_CONFIG_FILE;
 
-        Getopt g = new Getopt("ClusterCrystalForms", args, "i:Al:c:a:s:o:Mdu:g:h?");
+        Getopt g = new Getopt("ClusterCrystalForms", args, "i:Ael:c:a:s:o:Mdu:g:h?");
         int c;
         while ((c = g.getopt()) != -1) {
             switch (c) {
                 case 'i' -> entryString = g.getOptarg();
                 case 'A' -> all = true;
+                case 'e' -> grouping = Grouping.ENTITY;
                 case 'l' -> level = Integer.parseInt(g.getOptarg());
                 case 'c' -> coCutoff = Double.parseDouble(g.getOptarg());
                 case 'a' -> minArea = Double.parseDouble(g.getOptarg());
@@ -128,19 +150,19 @@ public class ClusterCrystalForms {
             MongoDatabase mongoDb = getMongoDatabase(configFile);
             LatticeLoader loader = new LatticeLoader(mongoDb, new DataApiEntityGroupSource(dataApiUrl), level);
             CrystalFormClusterer clusterer = new CrystalFormClusterer(minArea, coCutoff, losCutoff);
-            String description = String.format(Locale.ROOT, "ClusterCrystalForms %s, level %d%%, min area %.1f, " +
+            String description = String.format(Locale.ROOT, "ClusterCrystalForms %s, by %s, level %d%%, min area %.1f, " +
                     "contact overlap cutoff %.2f, lattice overlap cutoff %.2f", all ? "-A" : "-i " + entryString,
-                    level, minArea, coCutoff, losCutoff);
+                    grouping.label(), level, minArea, coCutoff, losCutoff);
 
             List<ClusteringWriter> writers = new ArrayList<>();
             if (outDir != null) writers.add(new TsvClusteringWriter(outDir, description));
-            if (writeToDb) writers.add(new MongoClusteringWriter(mongoDb, level, all));
+            if (writeToDb) writers.add(new MongoClusteringWriter(mongoDb, level, grouping, all));
 
             try {
                 if (all) {
-                    clusterAll(loader, clusterer, writers, debug);
+                    clusterAll(loader, grouping, clusterer, writers, debug);
                 } else {
-                    clusterGroupOf(entryString, loader, clusterer, writers, debug);
+                    clusterSetOf(entryString, loader, grouping, clusterer, writers, debug);
                 }
             } finally {
                 for (ClusteringWriter w : writers) w.close();
@@ -151,25 +173,50 @@ public class ClusterCrystalForms {
         }
     }
 
-    private static void clusterGroupOf(String entryString, LatticeLoader loader, CrystalFormClusterer clusterer,
-                                       List<ClusteringWriter> writers, boolean debug) throws Exception {
+    private static void clusterSetOf(String entryString, LatticeLoader loader, Grouping grouping, CrystalFormClusterer clusterer,
+                                     List<ClusteringWriter> writers, boolean debug) throws Exception {
         Matcher m = Pattern.compile("^(\\w{4})\\.?(\\w*)$").matcher(entryString);
         if (!m.matches()) {
             throw new IllegalArgumentException("Invalid PDB id and chain: " + entryString);
         }
         String entryId = m.group(1).toLowerCase(Locale.ROOT);
         String chain = m.group(2);
-
-        List<EntityGroup> entryGroups = loader.getEntityGroups(List.of(entryId)).getOrDefault(entryId, List.of());
-        String groupId = chooseGroup(entryId, chain, entryGroups, loader.getLevel());
-
         if (!loader.getEntryIdsWithContacts().contains(entryId)) {
             throw new IllegalArgumentException("Entry " + entryId + " is not in the db or has no contacts stored");
         }
-        Set<String> members = loader.getGroupEntriesWithContacts(groupId);
-        logger.info("Group {} of {}{} has {} entries with contacts in the db", groupId, entryId, chain, members.size());
-        Map<String, List<EntityGroup>> entityGroups = loader.getEntityGroups(members);
-        clusterGroup(loader.getLevel(), groupId, loader.load(entityGroups), clusterer, writers, debug);
+        List<EntityGroup> entryGroups = loader.getEntityGroups(List.of(entryId)).getOrDefault(entryId, List.of());
+
+        String setId;
+        Set<String> candidates;
+        if (grouping == Grouping.COMPOSITION) {
+            if (!chain.isEmpty()) {
+                logger.warn("Chain {} ignored: by composition the set of an entry is that of its composition", chain);
+            }
+            setId = Grouping.compositionOf(entryGroups);
+            if (setId.isEmpty()) {
+                throw new IllegalArgumentException("Entry " + entryId + " has no entities in groups at " + loader.getLevel() + "%");
+            }
+            // the entries with all the groups of the composition, whose composition is then checked
+            candidates = new TreeSet<>(Set.of(entryId));
+            List<String> groupIds = entryGroups.stream().filter(eg -> !eg.exactSequence()).map(EntityGroup::groupId).distinct().toList();
+            if (!groupIds.isEmpty()) {
+                candidates = loader.getGroupEntriesWithContacts(groupIds.get(0));
+                for (String groupId : groupIds.subList(1, groupIds.size())) {
+                    candidates.retainAll(loader.getGroupEntriesWithContacts(groupId));
+                }
+            }
+        } else {
+            setId = chooseGroup(entryId, chain, entryGroups, loader.getLevel());
+            candidates = loader.getGroupEntriesWithContacts(setId);
+        }
+        Map<String, List<EntityGroup>> entityGroups = loader.getEntityGroups(candidates);
+        Set<String> members = grouping.sets(entityGroups).getOrDefault(setId, Set.of(entryId));
+        logger.info("The {} {} of {} has {} entries with contacts in the db", grouping.label(), setId, entryId, members.size());
+        Map<String, List<EntityGroup>> memberGroups = new HashMap<>();
+        members.forEach(e -> memberGroups.put(e, entityGroups.get(e)));
+        // frames from all the candidates loaded, so that hubs are the same as in any run over a superset
+        ReferenceFrames frames = ReferenceFrames.build(ReferenceFrames.flatten(entityGroups));
+        clusterSet(loader.getLevel(), grouping, setId, loader.load(memberGroups, frames), clusterer, writers, debug);
     }
 
     private static String chooseGroup(String entryId, String chain, List<EntityGroup> entryGroups, int level) {
@@ -196,33 +243,33 @@ public class ClusterCrystalForms {
                         entryGroups.get(0).authChainIds().get(0) + ":" + sb);
     }
 
-    private static void clusterAll(LatticeLoader loader, CrystalFormClusterer clusterer,
+    private static void clusterAll(LatticeLoader loader, Grouping grouping, CrystalFormClusterer clusterer,
                                    List<ClusteringWriter> writers, boolean debug) throws Exception {
         Set<String> dbEntries = loader.getEntryIdsWithContacts();
         logger.info("{} entries with contacts in the db. Getting the groups of their entities", dbEntries.size());
         Map<String, List<EntityGroup>> entityGroups = loader.getEntityGroups(dbEntries);
-        Map<String, Set<String>> groups = LatticeLoader.getEntriesPerGroup(entityGroups);
-        logger.info("{} entries are in {} groups at {}% ({} entries unknown to the Data API)", entityGroups.size(),
-                groups.size(), loader.getLevel(), dbEntries.size() - entityGroups.size());
-        // one set of frames for all: an interface between chains of 2 groups is clustered in both
-        // groups, and must be seen the same way in both
+        Map<String, Set<String>> sets = grouping.sets(entityGroups);
+        logger.info("{} entries are in {} sets by {} at {}% ({} entries unknown to the Data API)", entityGroups.size(),
+                sets.size(), grouping.label(), loader.getLevel(), dbEntries.size() - entityGroups.size());
+        // one set of frames for all: by entity an interface between chains of 2 groups is clustered in
+        // both groups, and must be seen the same way in both
         ReferenceFrames frames = ReferenceFrames.build(ReferenceFrames.flatten(entityGroups));
 
         int done = 0;
-        for (Map.Entry<String, Set<String>> group : groups.entrySet()) {
-            Map<String, List<EntityGroup>> groupEntityGroups = new HashMap<>();
-            group.getValue().forEach(e -> groupEntityGroups.put(e, entityGroups.get(e)));
-            clusterGroup(loader.getLevel(), group.getKey(), loader.load(groupEntityGroups, frames), clusterer, writers, debug);
+        for (Map.Entry<String, Set<String>> set : sets.entrySet()) {
+            Map<String, List<EntityGroup>> setEntityGroups = new HashMap<>();
+            set.getValue().forEach(e -> setEntityGroups.put(e, entityGroups.get(e)));
+            clusterSet(loader.getLevel(), grouping, set.getKey(), loader.load(setEntityGroups, frames), clusterer, writers, debug);
             if (++done % 1000 == 0) {
-                logger.info("Clustered {}/{} groups", done, groups.size());
+                logger.info("Clustered {}/{} sets", done, sets.size());
             }
         }
     }
 
-    private static void clusterGroup(int level, String groupId, List<LatticeEntry> entries, CrystalFormClusterer clusterer,
-                                     List<ClusteringWriter> writers, boolean debug) throws IOException {
+    private static void clusterSet(int level, Grouping grouping, String setId, List<LatticeEntry> entries,
+                                   CrystalFormClusterer clusterer, List<ClusteringWriter> writers, boolean debug) throws IOException {
         long start = System.currentTimeMillis();
-        GroupClustering clustering = clusterer.cluster(level, groupId, entries);
+        GroupClustering clustering = clusterer.cluster(level, grouping, setId, entries);
         long time = System.currentTimeMillis() - start;
         printSummary(clustering, time);
         if (debug && entries.size() <= MAX_DEBUG_MATRIX_SIZE) {
@@ -234,8 +281,8 @@ public class ClusterCrystalForms {
     }
 
     private static void printSummary(GroupClustering clustering, long timeMs) {
-        System.out.printf("### Group %s: %d entries, %d crystal forms, %d interface clusters (%.1f s)%n",
-                clustering.getGroupId(), clustering.getEntries().size(), clustering.getCrystalForms().size(),
+        System.out.printf("### %s %s: %d entries, %d crystal forms, %d interface clusters (%.1f s)%n",
+                clustering.getGrouping() == Grouping.COMPOSITION ? "Composition" : "Group", clustering.getGroupId(), clustering.getEntries().size(), clustering.getCrystalForms().size(),
                 clustering.getInterfaceClusters().size(), timeMs / 1000.0);
         for (GroupClustering.CrystalForm cf : clustering.getCrystalForms()) {
             System.out.printf("Crystal form %d (%d): %s%n", cf.id(), cf.members().size(),

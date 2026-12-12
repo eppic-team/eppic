@@ -44,10 +44,10 @@ public class TestMongoClusteringWriter {
     @Test
     public void testWriteAndReplace() {
         CrystalFormClusterer clusterer = new CrystalFormClusterer();
-        GroupClustering g1 = clusterer.cluster(50, "1_50", List.of(entry("1abc", 1, 2), entry("2abc", 1, 2), entry("3abc", 3)));
-        GroupClustering g2 = clusterer.cluster(50, "2_50", List.of(entry("4abc", 1)));
+        GroupClustering g1 = clusterer.cluster(50, Grouping.COMPOSITION, "1_50", List.of(entry("1abc", 1, 2), entry("2abc", 1, 2), entry("3abc", 3)));
+        GroupClustering g2 = clusterer.cluster(50, Grouping.COMPOSITION, "2_50", List.of(entry("4abc", 1)));
 
-        MongoClusteringWriter writer = new MongoClusteringWriter(mongoDb, 50, true);
+        MongoClusteringWriter writer = new MongoClusteringWriter(mongoDb, 50, Grouping.COMPOSITION, true);
         writer.write(g1);
         writer.write(g2);
         assertTrue(MongoUtils.hasExpectedIndices(mongoDb, CrystalFormMemberDB.class));
@@ -65,19 +65,28 @@ public class TestMongoClusteringWriter {
         assertEquals(1, (int) doc.getInteger("crystalFormId"));
 
         // rewriting a group replaces its documents only
-        GroupClustering g1Again = clusterer.cluster(50, "1_50", List.of(entry("1abc", 1, 2)));
-        new MongoClusteringWriter(mongoDb, 50, false).write(g1Again);
+        GroupClustering g1Again = clusterer.cluster(50, Grouping.COMPOSITION, "1_50", List.of(entry("1abc", 1, 2)));
+        new MongoClusteringWriter(mongoDb, 50, Grouping.COMPOSITION, false).write(g1Again);
         assertEquals(1, count("CrystalFormMember", new Document("groupId", "1_50")));
         assertEquals(1, count("CrystalFormMember", new Document("groupId", "2_50")));
 
-        // another level is untouched by a run that replaces a level
-        new MongoClusteringWriter(mongoDb, 90, true).write(clusterer.cluster(90, "7_90", List.of(entry("1abc", 1))));
-        MongoClusteringWriter replacing = new MongoClusteringWriter(mongoDb, 50, true);
-        assertEquals(0, count("CrystalFormMember", new Document("level", 50)));
+        // another level, or another grouping, is untouched by a run that replaces all at a level and grouping
+        new MongoClusteringWriter(mongoDb, 90, Grouping.COMPOSITION, true).write(clusterer.cluster(90, Grouping.COMPOSITION, "7_90", List.of(entry("1abc", 1))));
+        new MongoClusteringWriter(mongoDb, 50, Grouping.ENTITY, true).write(clusterer.cluster(50, Grouping.ENTITY, "1_50", List.of(entry("1abc", 1))));
+        assertEquals("entity", mongoDb.getCollection("CrystalFormMember").find(new Document("level", 50).append("grouping", "entity")).first().getString("grouping"));
+        MongoClusteringWriter replacing = new MongoClusteringWriter(mongoDb, 50, Grouping.COMPOSITION, true);
+        assertEquals(0, count("CrystalFormMember", new Document("level", 50).append("grouping", "composition")));
+        assertEquals(1, count("CrystalFormMember", new Document("level", 50).append("grouping", "entity")));
         assertEquals(1, count("CrystalFormMember", new Document("level", 90)));
         try {
-            replacing.write(clusterer.cluster(90, "7_90", List.of(entry("1abc", 1))));
+            replacing.write(clusterer.cluster(90, Grouping.COMPOSITION, "7_90", List.of(entry("1abc", 1))));
             fail("A writer must only write its level");
+        } catch (IllegalArgumentException e) {
+            // expected
+        }
+        try {
+            replacing.write(clusterer.cluster(50, Grouping.ENTITY, "1_50", List.of(entry("1abc", 1))));
+            fail("A writer must only write its grouping");
         } catch (IllegalArgumentException e) {
             // expected
         }

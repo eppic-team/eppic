@@ -71,22 +71,6 @@ public class LatticeLoader {
     }
 
     /**
-     * @param entityGroups the entity groups of entries
-     * @return the entries with an entity in each sequence identity group, per group id (groups of
-     * entities with the exact same sequence, see {@link EntityGroup#exactSequence()}, are not included)
-     */
-    public static Map<String, Set<String>> getEntriesPerGroup(Map<String, List<EntityGroup>> entityGroups) {
-        Map<String, Set<String>> entries = new TreeMap<>();
-        for (List<EntityGroup> groups : entityGroups.values()) {
-            for (EntityGroup g : groups) {
-                if (g.exactSequence()) continue;
-                entries.computeIfAbsent(g.groupId(), k -> new TreeSet<>()).add(g.entryId());
-            }
-        }
-        return entries;
-    }
-
-    /**
      * @param groupId a group
      * @return the entries of the group that are in the db with contacts
      */

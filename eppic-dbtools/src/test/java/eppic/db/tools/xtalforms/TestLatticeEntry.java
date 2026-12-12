@@ -121,7 +121,8 @@ public class TestLatticeEntry {
         assertEquals(EntityGroup.ofExactSequence("1xyz", "2", List.of("Q"), "HPQGPPCKX").groupId(), peptide.groupId());
         assertNotEquals(EntityGroup.ofExactSequence("1xyz", "2", List.of("Q"), "HPQGPPCKA").groupId(), peptide.groupId());
         // and it is not a group to cluster by
-        assertEquals(Set.of("123_50", "70_50"), LatticeLoader.getEntriesPerGroup(groups).keySet());
+        assertEquals(Set.of("123_50", "70_50"), Grouping.ENTITY.sets(groups).keySet());
+        assertEquals(Set.of("123_50+70_50"), Grouping.COMPOSITION.sets(groups).keySet());
         EntityGroup alpha = hhb.get(0);
         assertEquals("4hhb", alpha.entryId());
         assertEquals("1", alpha.entityId());

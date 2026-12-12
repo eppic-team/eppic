@@ -15,7 +15,7 @@ import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
 /**
- * Clusters the entries of a sequence identity group into crystal forms, and their interfaces into
+ * Clusters a set of entries (see {@link Grouping}) into crystal forms, and their interfaces into
  * global interface clusters, by comparing the lattices of all pairs of entries.
  * <p>
  * Both are single linkage clusterings at a cutoff: 2 entries are in the same crystal form if
@@ -70,12 +70,13 @@ public class CrystalFormClusterer {
     }
 
     /**
-     * @param level the identity level of the group
-     * @param groupId the group
-     * @param groupEntries the entries with an entity in the group
+     * @param level the sequence identity level of the groups
+     * @param grouping how the entries were put together
+     * @param groupId the id of the set of entries: a composition or a group
+     * @param groupEntries the entries of the set
      * @return the crystal forms and interface clusters
      */
-    public GroupClustering cluster(int level, String groupId, List<LatticeEntry> groupEntries) {
+    public GroupClustering cluster(int level, Grouping grouping, String groupId, List<LatticeEntry> groupEntries) {
         List<LatticeEntry> entries = new ArrayList<>(groupEntries);
         entries.sort(Comparator.comparing(LatticeEntry::getEntryId));
         int n = entries.size();
@@ -141,7 +142,7 @@ public class CrystalFormClusterer {
             interfaceClusters.add(new GlobalInterfaceCluster(interfaceClusters.size() + 1, c.members(), c.numCrystalForms()));
         }
 
-        return new GroupClustering(level, groupId, entries, crystalForms, interfaceClusters);
+        return new GroupClustering(level, grouping, groupId, entries, crystalForms, interfaceClusters);
     }
 
     /**

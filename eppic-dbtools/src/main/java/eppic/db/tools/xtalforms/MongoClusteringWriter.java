@@ -16,47 +16,54 @@ import java.util.List;
  * collections.
  * <p>
  * Group ids change between PDB releases, so the results of a run can't be merged with those of
- * another one by group. When clustering all groups, everything at the level is replaced at the
- * start. When clustering only some, the documents of those groups are replaced, which is only
- * consistent if the db has results from the same PDB release.
+ * another one by group. When clustering all entries, everything at the level and grouping is replaced
+ * at the start. When clustering only some sets, the documents of those sets are replaced, which is only
+ * consistent if the db has results from the same PDB release. Results of the 2 groupings (see
+ * {@link Grouping}) are kept apart by their grouping field, so both can be in the db.
  */
 public class MongoClusteringWriter implements ClusteringWriter {
 
     private static final Logger logger = LoggerFactory.getLogger(MongoClusteringWriter.class);
 
     static final String LEVEL_FIELD = "level";
+    static final String GROUPING_FIELD = "grouping";
     static final String GROUP_ID_FIELD = "groupId";
 
     private final MongoCollection<Document> crystalForms;
     private final MongoCollection<Document> interfaceClusters;
     private final int level;
+    private final Grouping grouping;
 
     /**
      * @param mongoDb the db
      * @param level the identity level that will be written
-     * @param replaceLevel true to remove all documents of the level before writing anything (all
-     * groups are going to be written), false to replace only the groups written
+     * @param grouping the grouping that will be written
+     * @param replaceAll true to remove all documents of the level and grouping before writing anything
+     * (all sets are going to be written), false to replace only the sets written
      */
-    public MongoClusteringWriter(MongoDatabase mongoDb, int level, boolean replaceLevel) {
+    public MongoClusteringWriter(MongoDatabase mongoDb, int level, Grouping grouping, boolean replaceAll) {
         this.level = level;
+        this.grouping = grouping;
         for (Class<?> modelClass : List.of(CrystalFormMemberDB.class, GlobalInterfaceClusterMemberDB.class)) {
             MongoUtils.createIndices(mongoDb, modelClass);
         }
         crystalForms = mongoDb.getCollection(MongoUtils.getTableMetadataFromJpa(CrystalFormMemberDB.class).name());
         interfaceClusters = mongoDb.getCollection(MongoUtils.getTableMetadataFromJpa(GlobalInterfaceClusterMemberDB.class).name());
-        if (replaceLevel) {
-            Document query = new Document(LEVEL_FIELD, level);
+        if (replaceAll) {
+            Document query = new Document(LEVEL_FIELD, level).append(GROUPING_FIELD, grouping.label());
             long removed = crystalForms.deleteMany(query).getDeletedCount() + interfaceClusters.deleteMany(query).getDeletedCount();
-            logger.info("Removed {} documents of previous clusterings at level {}", removed, level);
+            logger.info("Removed {} documents of previous clusterings at level {} by {}", removed, level, grouping.label());
         }
     }
 
     @Override
     public void write(GroupClustering clustering) {
-        if (clustering.getLevel() != level) {
-            throw new IllegalArgumentException("Writer for level " + level + " can't write level " + clustering.getLevel());
+        if (clustering.getLevel() != level || clustering.getGrouping() != grouping) {
+            throw new IllegalArgumentException("Writer for level " + level + " by " + grouping.label() + " can't write level "
+                    + clustering.getLevel() + " by " + clustering.getGrouping().label());
         }
-        Document query = new Document(LEVEL_FIELD, level).append(GROUP_ID_FIELD, clustering.getGroupId());
+        Document query = new Document(LEVEL_FIELD, level).append(GROUPING_FIELD, grouping.label())
+                .append(GROUP_ID_FIELD, clustering.getGroupId());
         crystalForms.deleteMany(query);
         interfaceClusters.deleteMany(query);
         insert(crystalForms, ClusteringWriter.toCrystalFormMembers(clustering));

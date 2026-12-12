@@ -11,8 +11,8 @@ import java.time.OffsetDateTime;
 
 /**
  * Writes the clustering to 2 tab separated files in a dir: {@value #CRYSTAL_FORMS_FILE}, with
- * the crystal form of each entry in each group, and {@value #INTERFACE_CLUSTERS_FILE}, with the
- * global interface cluster of each interface cluster of each entry in each group.
+ * the crystal form of each entry in each set it is in, and {@value #INTERFACE_CLUSTERS_FILE}, with
+ * the global interface cluster of each interface cluster of each entry in each set.
  */
 public class TsvClusteringWriter implements ClusteringWriter {
 
@@ -34,10 +34,10 @@ public class TsvClusteringWriter implements ClusteringWriter {
         interfaceClusters = new PrintWriter(new File(outDir, INTERFACE_CLUSTERS_FILE), StandardCharsets.UTF_8);
         String header = "# " + description + ", " + OffsetDateTime.now();
         crystalForms.println(header);
-        crystalForms.println(String.join("\t", "entryId", "level", "groupId", "crystalFormId",
+        crystalForms.println(String.join("\t", "entryId", "level", "grouping", "groupId", "crystalFormId",
                 "crystalFormSize", "numCrystalFormsInGroup", "numEntriesInGroup"));
         interfaceClusters.println(header);
-        interfaceClusters.println(String.join("\t", "entryId", "interfaceClusterId", "interfaceId", "level", "groupId",
+        interfaceClusters.println(String.join("\t", "entryId", "interfaceClusterId", "interfaceId", "level", "grouping", "groupId",
                 "crystalFormId", "globalInterfaceClusterId", "globalInterfaceClusterSize", "numCrystalForms",
                 "numCrystalFormsInGroup"));
     }
@@ -45,12 +45,12 @@ public class TsvClusteringWriter implements ClusteringWriter {
     @Override
     public void write(GroupClustering clustering) throws IOException {
         for (CrystalFormMemberDB r : ClusteringWriter.toCrystalFormMembers(clustering)) {
-            crystalForms.println(r.getEntryId() + "\t" + r.getLevel() + "\t" + r.getGroupId() + "\t" + r.getCrystalFormId()
+            crystalForms.println(r.getEntryId() + "\t" + r.getLevel() + "\t" + r.getGrouping() + "\t" + r.getGroupId() + "\t" + r.getCrystalFormId()
                     + "\t" + r.getCrystalFormSize() + "\t" + r.getNumCrystalFormsInGroup() + "\t" + r.getNumEntriesInGroup());
         }
         for (GlobalInterfaceClusterMemberDB r : ClusteringWriter.toInterfaceClusterMembers(clustering)) {
             interfaceClusters.println(r.getEntryId() + "\t" + r.getInterfaceClusterId() + "\t" + r.getInterfaceId()
-                    + "\t" + r.getLevel() + "\t" + r.getGroupId() + "\t" + r.getCrystalFormId()
+                    + "\t" + r.getLevel() + "\t" + r.getGrouping() + "\t" + r.getGroupId() + "\t" + r.getCrystalFormId()
                     + "\t" + r.getGlobalInterfaceClusterId() + "\t" + r.getGlobalInterfaceClusterSize()
                     + "\t" + r.getNumCrystalForms() + "\t" + r.getNumCrystalFormsInGroup());
         }

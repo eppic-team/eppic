@@ -26,7 +26,7 @@ public class TestCrystalFormClusterer {
                 entry("1abc", 1, 2, 3),
                 entry("3abc", 1, 4, 5),
                 entry("4abc", 1, 2, 3, 4));
-        GroupClustering clustering = new CrystalFormClusterer().cluster(50, "g", entries);
+        GroupClustering clustering = new CrystalFormClusterer().cluster(50, Grouping.COMPOSITION, "g", entries);
 
         assertEquals(List.of("1abc", "2abc", "3abc", "4abc"), clustering.getEntries().stream().map(LatticeEntry::getEntryId).toList());
         assertEquals(2, clustering.getCrystalForms().size());
@@ -58,7 +58,7 @@ public class TestCrystalFormClusterer {
         assertTrue(clusterer.compare(entries.get(0), entries.get(1)).getLatticeOverlapScore() > 0.8);
         assertTrue(clusterer.compare(entries.get(1), entries.get(2)).getLatticeOverlapScore() > 0.8);
         assertFalse(clusterer.compare(entries.get(0), entries.get(2)).getLatticeOverlapScore() > 0.8);
-        assertEquals(1, clusterer.cluster(50, "g", entries).getCrystalForms().size());
+        assertEquals(1, clusterer.cluster(50, Grouping.COMPOSITION, "g", entries).getCrystalForms().size());
     }
 
     @Test
@@ -66,8 +66,8 @@ public class TestCrystalFormClusterer {
         // 1 of 2 interfaces shared both ways: lattice overlap 0.5, not above a 0.5 cutoff
         List<LatticeEntry> entries = List.of(entry("1aaa", 1, 2), entry("1bbb", 1, 3));
         assertEquals(0.5, new CrystalFormClusterer().compare(entries.get(0), entries.get(1)).getLatticeOverlapScore(), 1e-9);
-        assertEquals(2, new CrystalFormClusterer(10, 0.2, 0.5).cluster(50, "g", entries).getCrystalForms().size());
-        assertEquals(1, new CrystalFormClusterer(10, 0.2, 0.49).cluster(50, "g", entries).getCrystalForms().size());
+        assertEquals(2, new CrystalFormClusterer(10, 0.2, 0.5).cluster(50, Grouping.COMPOSITION, "g", entries).getCrystalForms().size());
+        assertEquals(1, new CrystalFormClusterer(10, 0.2, 0.49).cluster(50, Grouping.COMPOSITION, "g", entries).getCrystalForms().size());
     }
 
     @Test
@@ -78,7 +78,7 @@ public class TestCrystalFormClusterer {
         List<LatticeInterface> i2 = new ArrayList<>(entry("1bbb", 1, 2).getInterfaces());
         i2.add(new LatticeInterface("1bbb", 3, 3, 8, "g", "g", kind(4), 10));
         List<LatticeEntry> entries = List.of(new LatticeEntry("1aaa", i1, Set.of("g")), new LatticeEntry("1bbb", i2, Set.of("g")));
-        GroupClustering clustering = new CrystalFormClusterer().cluster(50, "g", entries);
+        GroupClustering clustering = new CrystalFormClusterer().cluster(50, Grouping.COMPOSITION, "g", entries);
         assertEquals(1, clustering.getCrystalForms().size());
         // and they are in no interface cluster
         assertEquals(2, clustering.getInterfaceClusters().size());
@@ -90,12 +90,12 @@ public class TestCrystalFormClusterer {
         List<LatticeEntry> entries = List.of(entry("1aaa", 1), new LatticeEntry("1bbb", List.of(), Set.of("g")));
         LatticeComparison comparison = new CrystalFormClusterer().compare(entries.get(0), entries.get(1));
         assertEquals(0, comparison.getSecondToFirst(), 1e-9);
-        assertEquals(2, new CrystalFormClusterer().cluster(50, "g", entries).getCrystalForms().size());
+        assertEquals(2, new CrystalFormClusterer().cluster(50, Grouping.COMPOSITION, "g", entries).getCrystalForms().size());
     }
 
     @Test
     public void testRecords() {
-        GroupClustering clustering = new CrystalFormClusterer().cluster(50, "g12", List.of(
+        GroupClustering clustering = new CrystalFormClusterer().cluster(50, Grouping.COMPOSITION, "g12", List.of(
                 entry("1abc", 1, 2), entry("2abc", 1, 2), entry("3abc", 5)));
         List<CrystalFormMemberDB> cfs = ClusteringWriter.toCrystalFormMembers(clustering);
         assertEquals(3, cfs.size());
@@ -103,6 +103,7 @@ public class TestCrystalFormClusterer {
         assertEquals("3abc", third.getEntryId());
         assertEquals("g12", third.getGroupId());
         assertEquals(50, third.getLevel());
+        assertEquals("composition", third.getGrouping());
         assertEquals(2, third.getCrystalFormId());
         assertEquals(1, third.getCrystalFormSize());
         assertEquals(2, third.getNumCrystalFormsInGroup());
@@ -113,6 +114,7 @@ public class TestCrystalFormClusterer {
         GlobalInterfaceClusterMemberDB r = ics.get(0);
         assertEquals("1abc", r.getEntryId());
         assertEquals(1, r.getGlobalInterfaceClusterId());
+        assertEquals("composition", r.getGrouping());
         assertEquals(2, r.getGlobalInterfaceClusterSize());
         assertEquals(1, r.getNumCrystalForms());
         assertEquals(2, r.getNumCrystalFormsInGroup());

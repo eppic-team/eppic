@@ -6,9 +6,10 @@ import jakarta.persistence.Table;
 import java.io.Serializable;
 
 /**
- * The crystal form of an entry among the entries with an entity in the same sequence identity
- * group. Entries in the same crystal form have similar lattices: most of their interfaces are
- * the same. An entry with entities in several groups has one per group.
+ * The crystal form of an entry among a set of entries: those with the same composition (the same
+ * sequence identity groups of their entities), or those with an entity in the same group, see
+ * {@link #getGrouping()}. Entries in the same crystal form have similar lattices: most of their
+ * interfaces are the same. By composition an entry has one, by entity one per group of its entities.
  * <p>
  * Group ids come from the RCSB PDB Data API and are only stable within a PDB release, so these
  * are all recomputed together.
@@ -16,7 +17,7 @@ import java.io.Serializable;
 @Table(name = "CrystalFormMember",
         indexes = {
                 @Index(name = "entryId_idx", columnList = "entryId"),
-                @Index(name = "level-groupId_idx", columnList = "level,groupId")})
+                @Index(name = "level-grouping-groupId_idx", columnList = "level,grouping,groupId")})
 public class CrystalFormMemberDB implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -26,6 +27,12 @@ public class CrystalFormMemberDB implements Serializable {
      * The sequence identity level of the group, in percent
      */
     private int level;
+    /**
+     * How the entries were put in sets to be clustered: "composition" (a set is the entries with the
+     * same composition, and groupId is the composition: the ids of the groups of the entities joined
+     * with +) or "entity" (a set is the entries with an entity in a group, and groupId is the group)
+     */
+    private String grouping;
     private String groupId;
     /**
      * 1-based within the group, in order of decreasing size
@@ -49,6 +56,14 @@ public class CrystalFormMemberDB implements Serializable {
 
     public void setLevel(int level) {
         this.level = level;
+    }
+
+    public String getGrouping() {
+        return grouping;
+    }
+
+    public void setGrouping(String grouping) {
+        this.grouping = grouping;
     }
 
     public String getGroupId() {

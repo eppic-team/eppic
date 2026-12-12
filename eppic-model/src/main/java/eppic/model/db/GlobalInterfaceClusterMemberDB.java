@@ -7,7 +7,7 @@ import java.io.Serializable;
 
 /**
  * The global interface cluster of an interface cluster of an entry, among the interfaces of all
- * entries with an entity in the same sequence identity group: interfaces in the same global
+ * entries of the same set (see {@link CrystalFormMemberDB#getGrouping()}): interfaces in the same global
  * cluster are the same interface, by their contacts. One that appears in many crystal forms is
  * unlikely to be a crystal artifact.
  * <p>
@@ -17,7 +17,7 @@ import java.io.Serializable;
 @Table(name = "GlobalInterfaceClusterMember",
         indexes = {
                 @Index(name = "entryId-interfClusterId_idx", columnList = "entryId,interfaceClusterId"),
-                @Index(name = "level-groupId_idx", columnList = "level,groupId")})
+                @Index(name = "level-grouping-groupId_idx", columnList = "level,grouping,groupId")})
 public class GlobalInterfaceClusterMemberDB implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -35,6 +35,12 @@ public class GlobalInterfaceClusterMemberDB implements Serializable {
      * The sequence identity level of the group, in percent
      */
     private int level;
+    /**
+     * How the entries were put in sets to be clustered: "composition" (a set is the entries with the
+     * same composition, and groupId is the composition: the ids of the groups of the entities joined
+     * with +) or "entity" (a set is the entries with an entity in a group, and groupId is the group)
+     */
+    private String grouping;
     private String groupId;
     /**
      * The crystal form of the entry, see {@link CrystalFormMemberDB#getCrystalFormId()}
@@ -81,6 +87,14 @@ public class GlobalInterfaceClusterMemberDB implements Serializable {
 
     public void setLevel(int level) {
         this.level = level;
+    }
+
+    public String getGrouping() {
+        return grouping;
+    }
+
+    public void setGrouping(String grouping) {
+        this.grouping = grouping;
     }
 
     public String getGroupId() {
