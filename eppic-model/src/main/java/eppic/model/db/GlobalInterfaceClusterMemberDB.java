@@ -17,7 +17,7 @@ import java.io.Serializable;
 @Table(name = "GlobalInterfaceClusterMember",
         indexes = {
                 @Index(name = "entryId-interfClusterId_idx", columnList = "entryId,interfaceClusterId"),
-                @Index(name = "level-grouping-groupId_idx", columnList = "level,grouping,groupId")})
+                @Index(name = "level-grouping-groupId-globalIc_idx", columnList = "level,grouping,groupId,globalInterfaceClusterId")})
 public class GlobalInterfaceClusterMemberDB implements Serializable {
 
     private static final long serialVersionUID = 1L;
