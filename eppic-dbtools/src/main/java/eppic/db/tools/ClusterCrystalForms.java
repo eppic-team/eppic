@@ -158,6 +158,7 @@ public class ClusterCrystalForms {
             System.exit(1);
         }
 
+        logger.info("ClusterCrystalForms, eppic {} ({})", BuildInfo.VERSION, BuildInfo.GIT_SHA);
         try {
             MongoDatabase mongoDb = getMongoDatabase(configFile);
             LatticeLoader loader = new LatticeLoader(mongoDb, new DataApiEntityGroupSource(dataApiUrl), level);
@@ -303,6 +304,8 @@ public class ClusterCrystalForms {
         run.setNumCrystalForms(numCrystalForms);
         run.setNumGlobalInterfaceClusters(numInterfaceClusters);
         run.setDataApiUrl(dataApiUrl);
+        run.setEppicVersion(BuildInfo.VERSION);
+        run.setEppicGitSha(BuildInfo.GIT_SHA);
         for (ClusteringWriter w : writers) {
             w.writeRun(run);
         }

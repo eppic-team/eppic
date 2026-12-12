@@ -40,6 +40,11 @@ public class CrystalFormClusteringRunDB implements Serializable {
      * Where the sequence identity groups came from
      */
     private String dataApiUrl;
+    /**
+     * The version of the eppic tools that did the clustering, and the git sha they were built from
+     */
+    private String eppicVersion;
+    private String eppicGitSha;
 
     public int getLevel() {
         return level;
@@ -135,5 +140,21 @@ public class CrystalFormClusteringRunDB implements Serializable {
 
     public void setDataApiUrl(String dataApiUrl) {
         this.dataApiUrl = dataApiUrl;
+    }
+
+    public String getEppicVersion() {
+        return eppicVersion;
+    }
+
+    public void setEppicVersion(String eppicVersion) {
+        this.eppicVersion = eppicVersion;
+    }
+
+    public String getEppicGitSha() {
+        return eppicGitSha;
+    }
+
+    public void setEppicGitSha(String eppicGitSha) {
+        this.eppicGitSha = eppicGitSha;
     }
 }

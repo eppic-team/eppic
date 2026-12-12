@@ -88,6 +88,8 @@ public class TsvClusteringWriter implements ClusteringWriter {
             pw.println("numCrystalForms\t" + run.getNumCrystalForms());
             pw.println("numGlobalInterfaceClusters\t" + run.getNumGlobalInterfaceClusters());
             pw.println("dataApiUrl\t" + run.getDataApiUrl());
+            pw.println("eppicVersion\t" + run.getEppicVersion());
+            pw.println("eppicGitSha\t" + run.getEppicGitSha());
             if (pw.checkError()) throw new IOException("Could not write " + RUN_FILE);
         }
     }
