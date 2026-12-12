@@ -54,6 +54,16 @@ public class InterfaceContactsDAOMongo implements InterfaceContactsDAO {
         }
     }
 
+    @Override
+    public List<String> getEntryIds() throws DaoException {
+        try {
+            // covered by the entryId-interfId index
+            return collection.distinct(EntryDAOMongo.ENTRY_ID_FIELD, String.class).into(new ArrayList<>());
+        } catch (Exception e) {
+            throw new DaoException(e);
+        }
+    }
+
     static InterfaceContactsDB fromDocument(Document doc) {
         InterfaceContactsDB contacts = new InterfaceContactsDB();
         contacts.setEntryId(doc.getString(EntryDAOMongo.ENTRY_ID_FIELD));

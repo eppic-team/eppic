@@ -118,6 +118,7 @@ public class TestEntryDAOMongo {
         TestInterfaceContacts.assertSame(expected.get(1), contactsDao.getInterfContacts("1abc", 2));
         assertNull(contactsDao.getInterfContacts("1abc", 3));
         assertTrue(contactsDao.getInterfContacts("3abc").isEmpty());
+        assertEquals(Set.of("1abc", "2abc"), Set.copyOf(contactsDao.getEntryIds()));
 
         // replacing the entry replaces its contacts, also with none (e.g. from an old serialized file)
         entryDao.write(new EntryData(createEntry("1abc", 2), createFeatures("1abc", 3), createContacts("1abc", 1)));
