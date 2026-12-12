@@ -48,6 +48,42 @@ public class TestCrystalFormClusterer {
     }
 
     @Test
+    public void testRepresentatives() {
+        // 1abc and 2abc have the same lattice, 4abc has an extra interface: 1abc (the first of the
+        // 2 with the highest average overlap) represents the crystal form
+        GroupClustering clustering = new CrystalFormClusterer().cluster(50, Grouping.COMPOSITION, "g", List.of(
+                entry("1abc", 1, 2, 3), entry("2abc", 1, 2, 3), entry("4abc", 1, 2, 3, 4), entry("3abc", 5)));
+        GroupClustering.CrystalForm cf = clustering.getCrystalForm("4abc");
+        assertEquals("1abc", cf.representative().getEntryId());
+        assertArrayEquals(new double[] {1, 1, 0.875}, cf.scoresToRepresentative(), 1e-6);
+        // among equally central members, the best resolution
+        LatticeEntry e1 = entry("1abc", 1, 2, 3);
+        LatticeEntry e2 = entry("2abc", 1, 2, 3);
+        List<LatticeEntry> withResolutions = List.of(
+                new LatticeEntry("1abc", e1.getInterfaces(), e1.getGroups(), null, 2.5),
+                new LatticeEntry("2abc", e2.getInterfaces(), e2.getGroups(), null, 1.8));
+        assertEquals("2abc", new CrystalFormClusterer().cluster(50, Grouping.COMPOSITION, "g", withResolutions)
+                .getCrystalForms().get(0).representative().getEntryId());
+        GroupClustering.CrystalForm single = clustering.getCrystalForm("3abc");
+        assertEquals("3abc", single.representative().getEntryId());
+        assertArrayEquals(new double[] {1}, single.scoresToRepresentative(), 1e-9);
+
+        // interfaces: a cluster where one member is a partial copy of the others
+        int[][] full = kind(7);
+        int[][] half = java.util.Arrays.copyOf(full, 5);
+        List<LatticeEntry> entries = List.of(
+                new LatticeEntry("1aaa", List.of(new LatticeInterface("1aaa", 1, 1, 500, "g", "g", full, 10)), Set.of("g")),
+                new LatticeEntry("1bbb", List.of(new LatticeInterface("1bbb", 1, 1, 500, "g", "g", full, 10)), Set.of("g")),
+                new LatticeEntry("1ccc", List.of(new LatticeInterface("1ccc", 1, 1, 500, "g", "g", half, 5)), Set.of("g")));
+        GroupClustering.GlobalInterfaceCluster ic = new CrystalFormClusterer().cluster(50, Grouping.COMPOSITION, "g", entries)
+                .getInterfaceClusters().get(0);
+        assertEquals(3, ic.members().size());
+        // all match each other: the first with the most matches
+        assertEquals("1aaa", ic.representative().getEntryId());
+        assertArrayEquals(new double[] {1, 1, 2.0 * 5 / 15}, ic.scoresToRepresentative(), 1e-9);
+    }
+
+    @Test
     public void testSingleLinkage() {
         // a-b and b-c overlap, a-c doesn't: all in one crystal form through b
         List<LatticeEntry> entries = List.of(
@@ -108,6 +144,9 @@ public class TestCrystalFormClusterer {
         assertEquals(1, third.getCrystalFormSize());
         assertEquals(2, third.getNumCrystalFormsInGroup());
         assertEquals(3, third.getNumEntriesInGroup());
+        assertEquals("3abc", third.getRepresentativeEntryId());
+        assertEquals(1, third.getLatticeOverlapToRepresentative(), 1e-9);
+        assertEquals("1abc", cfs.get(1).getRepresentativeEntryId());
 
         List<GlobalInterfaceClusterMemberDB> ics = ClusteringWriter.toInterfaceClusterMembers(clustering);
         assertEquals(5, ics.size());
@@ -115,6 +154,9 @@ public class TestCrystalFormClusterer {
         assertEquals("1abc", r.getEntryId());
         assertEquals(1, r.getGlobalInterfaceClusterId());
         assertEquals("composition", r.getGrouping());
+        assertEquals("1abc", r.getRepresentativeEntryId());
+        assertEquals(1, r.getRepresentativeInterfaceClusterId());
+        assertEquals(1, r.getContactOverlapToRepresentative(), 1e-9);
         assertEquals(2, r.getGlobalInterfaceClusterSize());
         assertEquals(1, r.getNumCrystalForms());
         assertEquals(2, r.getNumCrystalFormsInGroup());

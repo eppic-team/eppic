@@ -52,6 +52,16 @@ public class GlobalInterfaceClusterMemberDB implements Serializable {
     private int globalInterfaceClusterId;
     private int globalInterfaceClusterSize;
     /**
+     * The representative interface of the global interface cluster, as entry id and interface
+     * cluster id: the member that matches the most other members
+     */
+    private String representativeEntryId;
+    private int representativeInterfaceClusterId;
+    /**
+     * The contact overlap score of this interface to the representative (1 for the representative)
+     */
+    private double contactOverlapToRepresentative;
+    /**
      * The number of different crystal forms that the global interface cluster is in
      */
     private int numCrystalForms;
@@ -143,5 +153,29 @@ public class GlobalInterfaceClusterMemberDB implements Serializable {
 
     public void setNumCrystalFormsInGroup(int numCrystalFormsInGroup) {
         this.numCrystalFormsInGroup = numCrystalFormsInGroup;
+    }
+
+    public String getRepresentativeEntryId() {
+        return representativeEntryId;
+    }
+
+    public void setRepresentativeEntryId(String representativeEntryId) {
+        this.representativeEntryId = representativeEntryId;
+    }
+
+    public int getRepresentativeInterfaceClusterId() {
+        return representativeInterfaceClusterId;
+    }
+
+    public void setRepresentativeInterfaceClusterId(int representativeInterfaceClusterId) {
+        this.representativeInterfaceClusterId = representativeInterfaceClusterId;
+    }
+
+    public double getContactOverlapToRepresentative() {
+        return contactOverlapToRepresentative;
+    }
+
+    public void setContactOverlapToRepresentative(double contactOverlapToRepresentative) {
+        this.contactOverlapToRepresentative = contactOverlapToRepresentative;
     }
 }

@@ -39,6 +39,15 @@ public class CrystalFormMemberDB implements Serializable {
      */
     private int crystalFormId;
     private int crystalFormSize;
+    /**
+     * The representative entry of the crystal form: the member with the highest average lattice
+     * overlap score to the other members, and among equals the one with the best resolution
+     */
+    private String representativeEntryId;
+    /**
+     * The lattice overlap score of this entry to the representative (1 for the representative)
+     */
+    private double latticeOverlapToRepresentative;
     private int numCrystalFormsInGroup;
     private int numEntriesInGroup;
 
@@ -104,5 +113,21 @@ public class CrystalFormMemberDB implements Serializable {
 
     public void setNumEntriesInGroup(int numEntriesInGroup) {
         this.numEntriesInGroup = numEntriesInGroup;
+    }
+
+    public String getRepresentativeEntryId() {
+        return representativeEntryId;
+    }
+
+    public void setRepresentativeEntryId(String representativeEntryId) {
+        this.representativeEntryId = representativeEntryId;
+    }
+
+    public double getLatticeOverlapToRepresentative() {
+        return latticeOverlapToRepresentative;
+    }
+
+    public void setLatticeOverlapToRepresentative(double latticeOverlapToRepresentative) {
+        this.latticeOverlapToRepresentative = latticeOverlapToRepresentative;
     }
 }

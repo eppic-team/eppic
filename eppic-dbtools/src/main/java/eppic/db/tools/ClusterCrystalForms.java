@@ -17,6 +17,7 @@ import eppic.db.tools.xtalforms.LatticeLoader;
 import eppic.db.tools.xtalforms.MongoClusteringWriter;
 import eppic.db.tools.xtalforms.ReferenceFrames;
 import eppic.db.tools.xtalforms.TsvClusteringWriter;
+import eppic.model.db.CrystalFormClusteringRunDB;
 import gnu.getopt.Getopt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,7 +25,9 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -74,9 +77,12 @@ public class ClusterCrystalForms {
                 CrystalFormClusterer.DEFAULT_LOS_CUTOFF + "\n" +
                 " [-o <dir>]  : write the results to tab separated files " + TsvClusteringWriter.CRYSTAL_FORMS_FILE +
                 " and " + TsvClusteringWriter.INTERFACE_CLUSTERS_FILE + " in this dir\n" +
-                " [-M]        : write the results to the db (collections CrystalFormMember and GlobalInterfaceClusterMember).\n" +
-                "               With -A all previous results at the level and grouping are replaced, otherwise those of\n" +
-                "               the set clustered\n" +
+                " [-M]        : write the results to the db (collections CrystalFormMember, GlobalInterfaceClusterMember and,\n" +
+                "               when -A finishes, CrystalFormClusteringRun). With -A all previous results at the level and\n" +
+                "               grouping are replaced, otherwise those of the set clustered\n" +
+                " [-D]        : with -A -M, drop the collections first, removing all previous results of any level and\n" +
+                "               grouping. For reloading from scratch, e.g. every week: group ids change between PDB\n" +
+                "               releases, so results of different weeks can't be mixed\n" +
                 " [-d]        : print debug output: the lattice overlap matrix of small sets\n" +
                 " [-u <url>]  : base URL of the RCSB PDB Data API. Default " + DataApiEntityGroupSource.DEFAULT_BASE_URL + "\n" +
                 " [-g <file>] : the db config file. Default " + DbPropertiesReader.DEFAULT_CONFIG_FILE + "\n" +
@@ -106,11 +112,12 @@ public class ClusterCrystalForms {
         double losCutoff = CrystalFormClusterer.DEFAULT_LOS_CUTOFF;
         File outDir = null;
         boolean writeToDb = false;
+        boolean drop = false;
         boolean debug = false;
         String dataApiUrl = DataApiEntityGroupSource.DEFAULT_BASE_URL;
         File configFile = DbPropertiesReader.DEFAULT_CONFIG_FILE;
 
-        Getopt g = new Getopt("ClusterCrystalForms", args, "i:Ael:c:a:s:o:Mdu:g:h?");
+        Getopt g = new Getopt("ClusterCrystalForms", args, "i:Ael:c:a:s:o:MDdu:g:h?");
         int c;
         while ((c = g.getopt()) != -1) {
             switch (c) {
@@ -123,6 +130,7 @@ public class ClusterCrystalForms {
                 case 's' -> losCutoff = Double.parseDouble(g.getOptarg());
                 case 'o' -> outDir = new File(g.getOptarg());
                 case 'M' -> writeToDb = true;
+                case 'D' -> drop = true;
                 case 'd' -> debug = true;
                 case 'u' -> dataApiUrl = g.getOptarg();
                 case 'g' -> configFile = new File(g.getOptarg());
@@ -145,6 +153,10 @@ public class ClusterCrystalForms {
             System.err.println("Level must be one of " + new TreeSet<>(DataApiEntityGroupSource.LEVELS));
             System.exit(1);
         }
+        if (drop && !(all && writeToDb)) {
+            System.err.println("-D can only be used with -A and -M");
+            System.exit(1);
+        }
 
         try {
             MongoDatabase mongoDb = getMongoDatabase(configFile);
@@ -156,11 +168,11 @@ public class ClusterCrystalForms {
 
             List<ClusteringWriter> writers = new ArrayList<>();
             if (outDir != null) writers.add(new TsvClusteringWriter(outDir, description));
-            if (writeToDb) writers.add(new MongoClusteringWriter(mongoDb, level, grouping, all));
+            if (writeToDb) writers.add(new MongoClusteringWriter(mongoDb, level, grouping, all, drop));
 
             try {
                 if (all) {
-                    clusterAll(loader, grouping, clusterer, writers, debug);
+                    clusterAll(loader, grouping, clusterer, writers, debug, dataApiUrl);
                 } else {
                     clusterSetOf(entryString, loader, grouping, clusterer, writers, debug);
                 }
@@ -244,7 +256,7 @@ public class ClusterCrystalForms {
     }
 
     private static void clusterAll(LatticeLoader loader, Grouping grouping, CrystalFormClusterer clusterer,
-                                   List<ClusteringWriter> writers, boolean debug) throws Exception {
+                                   List<ClusteringWriter> writers, boolean debug, String dataApiUrl) throws Exception {
         Set<String> dbEntries = loader.getEntryIdsWithContacts();
         logger.info("{} entries with contacts in the db. Getting the groups of their entities", dbEntries.size());
         Map<String, List<EntityGroup>> entityGroups = loader.getEntityGroups(dbEntries);
@@ -256,18 +268,50 @@ public class ClusterCrystalForms {
         ReferenceFrames frames = ReferenceFrames.build(ReferenceFrames.flatten(entityGroups));
 
         int done = 0;
+        Set<String> clustered = new HashSet<>();
+        int numCrystalForms = 0;
+        int numInterfaceClusters = 0;
+        Date latestRelease = null;
         for (Map.Entry<String, Set<String>> set : sets.entrySet()) {
             Map<String, List<EntityGroup>> setEntityGroups = new HashMap<>();
             set.getValue().forEach(e -> setEntityGroups.put(e, entityGroups.get(e)));
-            clusterSet(loader.getLevel(), grouping, set.getKey(), loader.load(setEntityGroups, frames), clusterer, writers, debug);
+            GroupClustering clustering = clusterSet(loader.getLevel(), grouping, set.getKey(),
+                    loader.load(setEntityGroups, frames), clusterer, writers, debug);
+            numCrystalForms += clustering.getCrystalForms().size();
+            numInterfaceClusters += clustering.getInterfaceClusters().size();
+            for (LatticeEntry e : clustering.getEntries()) {
+                clustered.add(e.getEntryId());
+                if (e.getReleaseDate() != null && (latestRelease == null || e.getReleaseDate().after(latestRelease))) {
+                    latestRelease = e.getReleaseDate();
+                }
+            }
             if (++done % 1000 == 0) {
                 logger.info("Clustered {}/{} sets", done, sets.size());
             }
         }
+
+        CrystalFormClusteringRunDB run = new CrystalFormClusteringRunDB();
+        run.setLevel(loader.getLevel());
+        run.setGrouping(grouping.label());
+        run.setRunDate(new Date());
+        run.setLatestEntryReleaseDate(latestRelease);
+        run.setMinArea(clusterer.getMinArea());
+        run.setContactOverlapCutoff(clusterer.getCoCutoff());
+        run.setLatticeOverlapCutoff(clusterer.getLosCutoff());
+        run.setNumEntries(clustered.size());
+        run.setNumSets(sets.size());
+        run.setNumCrystalForms(numCrystalForms);
+        run.setNumGlobalInterfaceClusters(numInterfaceClusters);
+        run.setDataApiUrl(dataApiUrl);
+        for (ClusteringWriter w : writers) {
+            w.writeRun(run);
+        }
+        logger.info("Clustered {} entries in {} sets: {} crystal forms, {} global interface clusters",
+                clustered.size(), sets.size(), numCrystalForms, numInterfaceClusters);
     }
 
-    private static void clusterSet(int level, Grouping grouping, String setId, List<LatticeEntry> entries,
-                                   CrystalFormClusterer clusterer, List<ClusteringWriter> writers, boolean debug) throws IOException {
+    private static GroupClustering clusterSet(int level, Grouping grouping, String setId, List<LatticeEntry> entries,
+                                              CrystalFormClusterer clusterer, List<ClusteringWriter> writers, boolean debug) throws IOException {
         long start = System.currentTimeMillis();
         GroupClustering clustering = clusterer.cluster(level, grouping, setId, entries);
         long time = System.currentTimeMillis() - start;
@@ -278,6 +322,7 @@ public class ClusterCrystalForms {
         for (ClusteringWriter w : writers) {
             w.write(clustering);
         }
+        return clustering;
     }
 
     private static void printSummary(GroupClustering clustering, long timeMs) {

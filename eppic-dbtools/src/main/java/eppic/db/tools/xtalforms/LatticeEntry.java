@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,9 +29,21 @@ public final class LatticeEntry {
     private final String entryId;
     private final List<LatticeInterface> interfaces;
     private final Set<String> groups;
+    private final Date releaseDate;
+    private final double resolution;
 
     public LatticeEntry(String entryId, List<LatticeInterface> interfaces, Set<String> groups) {
+        this(entryId, interfaces, groups, null, Double.NaN);
+    }
+
+    /**
+     * @param releaseDate the release date of the entry, null if not known
+     * @param resolution the resolution of the entry, NaN if not known
+     */
+    public LatticeEntry(String entryId, List<LatticeInterface> interfaces, Set<String> groups, Date releaseDate, double resolution) {
         this.entryId = entryId;
+        this.releaseDate = releaseDate;
+        this.resolution = resolution;
         List<LatticeInterface> sorted = new ArrayList<>(interfaces);
         sorted.sort(Comparator.comparingInt(LatticeInterface::getInterfaceClusterId));
         this.interfaces = Collections.unmodifiableList(sorted);
@@ -61,6 +74,20 @@ public final class LatticeEntry {
      */
     public Set<String> getGroups() {
         return groups;
+    }
+
+    /**
+     * @return the release date of the entry, null if not known
+     */
+    public Date getReleaseDate() {
+        return releaseDate;
+    }
+
+    /**
+     * @return the resolution of the entry, NaN if not known
+     */
+    public double getResolution() {
+        return resolution;
     }
 
     @Override
@@ -105,7 +132,9 @@ public final class LatticeEntry {
         }
         Set<String> groups = new TreeSet<>();
         entityGroups.forEach(g -> groups.add(g.groupId()));
-        return new LatticeEntry(entryId, interfaces, groups);
+        // eppic uses 0 and other non-positive values for unknown resolutions
+        double resolution = pdbInfo.getResolution() > 0 ? pdbInfo.getResolution() : Double.NaN;
+        return new LatticeEntry(entryId, interfaces, groups, pdbInfo.getReleaseDate(), resolution);
     }
 
     private static LatticeInterface createInterface(String entryId, InterfaceClusterDB cluster, InterfaceDB rep,
