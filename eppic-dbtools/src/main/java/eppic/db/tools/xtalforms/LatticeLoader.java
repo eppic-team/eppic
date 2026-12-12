@@ -33,7 +33,7 @@ public class LatticeLoader {
     private final InterfaceContactsDAO contactsDao;
     private final EntityGroupSource groupSource;
     private final int level;
-    private Set<String> dbEntryIds;
+    private Set<String> entryIdsWithContacts;
 
     public LatticeLoader(MongoDatabase mongoDb, EntityGroupSource groupSource, int level) {
         this(new PDBInfoDAOMongo(mongoDb), new InterfaceContactsDAOMongo(mongoDb), groupSource, level);
@@ -51,13 +51,16 @@ public class LatticeLoader {
     }
 
     /**
-     * @return the ids of all entries in the db
+     * The entries that can be clustered: those with contacts in the db. An entry without them is
+     * either one without interfaces, which has nothing to compare, or one computed before the
+     * contacts were stored, which can't be compared until it is computed again.
+     * @return the ids of the entries in the db with contacts
      */
-    public Set<String> getDbEntryIds() throws DaoException {
-        if (dbEntryIds == null) {
-            dbEntryIds = new HashSet<>(pdbInfoDao.getAllEntryIds());
+    public Set<String> getEntryIdsWithContacts() throws DaoException {
+        if (entryIdsWithContacts == null) {
+            entryIdsWithContacts = new HashSet<>(contactsDao.getEntryIds());
         }
-        return dbEntryIds;
+        return entryIdsWithContacts;
     }
 
     /**
@@ -85,11 +88,11 @@ public class LatticeLoader {
 
     /**
      * @param groupId a group
-     * @return the entries of the group that are in the db
+     * @return the entries of the group that are in the db with contacts
      */
-    public Set<String> getGroupEntriesInDb(String groupId) throws IOException, DaoException {
+    public Set<String> getGroupEntriesWithContacts(String groupId) throws IOException, DaoException {
         Set<String> entries = new TreeSet<>(groupSource.getGroupEntries(groupId));
-        entries.retainAll(getDbEntryIds());
+        entries.retainAll(getEntryIdsWithContacts());
         return entries;
     }
 

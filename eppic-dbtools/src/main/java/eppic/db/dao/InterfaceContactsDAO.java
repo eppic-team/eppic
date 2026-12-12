@@ -28,4 +28,11 @@ public interface InterfaceContactsDAO {
 	 * @throws DaoException if the contacts could not be read
 	 */
 	InterfaceContactsDB getInterfContacts(String entryId, int interfaceId) throws DaoException;
+
+	/**
+	 * Retrieves the ids of the entries that have contacts stored
+	 * @return the entry ids
+	 * @throws DaoException if they could not be read
+	 */
+	List<String> getEntryIds() throws DaoException;
 }

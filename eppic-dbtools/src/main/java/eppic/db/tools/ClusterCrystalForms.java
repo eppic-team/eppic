@@ -57,7 +57,8 @@ public class ClusterCrystalForms {
         String help = "Usage: ClusterCrystalForms\n" +
                 " -i <string> : PDB id and author chain id, e.g. 4hhbA: the entries in the sequence identity group of\n" +
                 "               the chain's entity are clustered. The chain can be left out if the entry has one group\n" +
-                " -A          : cluster all entries in the db, in all their groups (ignores -i)\n" +
+                " -A          : cluster all entries in the db, in all their groups (ignores -i). Only entries with\n" +
+                "               contacts stored can be clustered, the others are left out\n" +
                 " [-l <int>]  : sequence identity level of the groups, one of " + new TreeSet<>(DataApiEntityGroupSource.LEVELS) +
                 ". Default " + DEFAULT_LEVEL + "\n" +
                 " [-c <float>]: contact overlap score cutoff for 2 interfaces to be the same. Default " +
@@ -162,9 +163,11 @@ public class ClusterCrystalForms {
         List<EntityGroup> entryGroups = loader.getEntityGroups(List.of(entryId)).getOrDefault(entryId, List.of());
         String groupId = chooseGroup(entryId, chain, entryGroups, loader.getLevel());
 
-        Set<String> members = new TreeSet<>(loader.getGroupEntriesInDb(groupId));
-        members.add(entryId);
-        logger.info("Group {} of {}{} has {} entries in the db", groupId, entryId, chain, members.size());
+        if (!loader.getEntryIdsWithContacts().contains(entryId)) {
+            throw new IllegalArgumentException("Entry " + entryId + " is not in the db or has no contacts stored");
+        }
+        Set<String> members = loader.getGroupEntriesWithContacts(groupId);
+        logger.info("Group {} of {}{} has {} entries with contacts in the db", groupId, entryId, chain, members.size());
         Map<String, List<EntityGroup>> entityGroups = loader.getEntityGroups(members);
         clusterGroup(loader.getLevel(), groupId, loader.load(entityGroups), clusterer, writers, debug);
     }
@@ -195,8 +198,8 @@ public class ClusterCrystalForms {
 
     private static void clusterAll(LatticeLoader loader, CrystalFormClusterer clusterer,
                                    List<ClusteringWriter> writers, boolean debug) throws Exception {
-        Set<String> dbEntries = loader.getDbEntryIds();
-        logger.info("{} entries in the db. Getting the groups of their entities", dbEntries.size());
+        Set<String> dbEntries = loader.getEntryIdsWithContacts();
+        logger.info("{} entries with contacts in the db. Getting the groups of their entities", dbEntries.size());
         Map<String, List<EntityGroup>> entityGroups = loader.getEntityGroups(dbEntries);
         Map<String, Set<String>> groups = LatticeLoader.getEntriesPerGroup(entityGroups);
         logger.info("{} entries are in {} groups at {}% ({} entries unknown to the Data API)", entityGroups.size(),

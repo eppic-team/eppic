@@ -86,18 +86,6 @@ public class PDBInfoDAOMongo implements PDBInfoDAO {
        return list;
     }
 
-    @Override
-    public List<String> getAllEntryIds() throws DaoException {
-        try {
-            return mongoDb.getCollection(collectionName).find()
-                    .projection(new Document("_id", 0).append(ENTRY_ID_FIELD, 1))
-                    .map(doc -> doc.getString(ENTRY_ID_FIELD))
-                    .into(new ArrayList<>());
-        } catch (Exception e) {
-            throw new DaoException(e);
-        }
-    }
-
     /**
      * Reads the assemblies of the given entry from their collection and puts them in it.
      * An entry that was written before the assemblies had a collection of their own has them in

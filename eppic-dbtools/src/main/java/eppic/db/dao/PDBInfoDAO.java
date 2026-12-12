@@ -34,10 +34,4 @@ public interface PDBInfoDAO
 	 * @return list of PdbInfoDB objects
 	 */
 	List<PdbInfoDB> getAll() throws DaoException;
-
-	/**
-	 * Get the ids of all entries, which unlike {@link #getAll()} reads only the ids
-	 * @return the entry ids
-	 */
-	List<String> getAllEntryIds() throws DaoException;
 }
