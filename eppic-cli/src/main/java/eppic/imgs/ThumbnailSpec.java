@@ -3,6 +3,7 @@ package eppic.imgs;
 import eppic.EppicParams;
 import eppic.MolViewersHelper;
 import eppic.model.db.AssemblyDB;
+import eppic.model.db.GraphEdgeDB;
 import eppic.model.db.GraphNodeDB;
 import eppic.model.db.InterfaceDB;
 import eppic.model.db.PdbInfoDB;
@@ -26,6 +27,10 @@ import java.util.regex.Pattern;
  * each copy, and the chain name and colour each copy gets. This is all that
  * {@code render_thumbnails.py} needs, besides the asymmetric unit coordinates.
  * <p>
+ * Also the assembly diagrams (rendered with graphviz by {@link GraphvizDiagramRenderer}): the nodes and edges of the
+ * 2D layout of each valid assembly's graph, as stored in the db for the UI ({@code inGraph2d}), which is what the
+ * CLI draws them from with {@code -P}.
+ * <p>
  * The images, their file names, chain names and colours are the ones the CLI writes with {@code -l}
  * ({@link eppic.PymolRunner}), and the coordinates are rebuilt the way eppic-rest's CoordFilesAdaptor does
  * for the coordinate downloads:
@@ -47,6 +52,7 @@ public class ThumbnailSpec {
 
     public static final String INTERFACE_TYPE = "interface";
     public static final String ASSEMBLY_TYPE = "assembly";
+    public static final String DIAGRAM_TYPE = "diagram";
 
     /**
      * The NCS chain names given by biojava, e.g. C5n: original chain name C, NCS operator 5
@@ -74,20 +80,67 @@ public class ThumbnailSpec {
     public record Image(String type, int id, String fileName, List<ChainCopy> copies) {
     }
 
+    /**
+     * A node of an assembly diagram
+     * @param label the node id, {@code chain_opId}
+     * @param x the x of its 2D layout position
+     * @param y the y of its 2D layout position
+     * @param color the hex colour (no #), or null for the default
+     */
+    public record DiagramNode(String label, double x, double y, String color) {
+    }
+
+    /**
+     * An edge of an assembly diagram
+     * @param node1 the label of one node
+     * @param node2 the label of the other node
+     * @param color the hex colour (no #), or null for the default
+     */
+    public record DiagramEdge(String node1, String node2, String color) {
+    }
+
+    /**
+     * @param id the assembly id
+     * @param fileName the png file name, as the CLI names it
+     * @param nodes the nodes of the 2D layout
+     * @param edges the edges of the 2D layout
+     */
+    public record Diagram(int id, String fileName, List<DiagramNode> nodes, List<DiagramEdge> edges) {
+    }
+
     private final String entryId;
     private final List<Image> images;
+    private final List<Diagram> diagrams;
 
-    private ThumbnailSpec(String entryId, List<Image> images) {
+    private ThumbnailSpec(String entryId, List<Image> images, List<Diagram> diagrams) {
         this.entryId = entryId;
         this.images = images;
+        this.diagrams = diagrams;
     }
 
     public String getEntryId() {
         return entryId;
     }
 
+    /**
+     * @return the PyMOL images: interfaces and assemblies
+     */
     public List<Image> getImages() {
         return images;
+    }
+
+    /**
+     * @return the assembly diagrams
+     */
+    public List<Diagram> getDiagrams() {
+        return diagrams;
+    }
+
+    /**
+     * @return the number of pngs: images and diagrams
+     */
+    public int getNumPngs() {
+        return images.size() + diagrams.size();
     }
 
     /**
@@ -100,6 +153,7 @@ public class ThumbnailSpec {
     public static ThumbnailSpec fromPdbInfo(PdbInfoDB pdbInfo) {
         String baseName = pdbInfo.getEntryId().toLowerCase(Locale.ROOT);
         List<Image> images = new ArrayList<>();
+        List<Diagram> diagrams = new ArrayList<>();
 
         AssemblyDB unitCellAssembly = pdbInfo.isNcsOpsPresent() ? pdbInfo.getAssemblyById(UNIT_CELL_ASSEMBLY_ID) : null;
         if (pdbInfo.isNcsOpsPresent() && unitCellAssembly == null) {
@@ -121,10 +175,11 @@ public class ThumbnailSpec {
                     continue;
                 }
                 images.add(getAssemblyImage(baseName, assembly));
+                diagrams.add(getDiagram(baseName, assembly));
             }
         }
 
-        return new ThumbnailSpec(pdbInfo.getEntryId(), images);
+        return new ThumbnailSpec(pdbInfo.getEntryId(), images, diagrams);
     }
 
     private static Image getInterfaceImage(String baseName, InterfaceDB interf, CrystalCell cell, AssemblyDB unitCellAssembly) {
@@ -173,6 +228,27 @@ public class ThumbnailSpec {
         }
         String fileName = getPngFileName(baseName, EppicParams.ASSEMBLIES_COORD_FILES_SUFFIX, assembly.getId());
         return new Image(ASSEMBLY_TYPE, assembly.getId(), fileName, copies);
+    }
+
+    private static Diagram getDiagram(String baseName, AssemblyDB assembly) {
+        List<DiagramNode> nodes = new ArrayList<>();
+        for (GraphNodeDB node : assembly.getGraphNodes()) {
+            if (node.isInGraph2d()) {
+                nodes.add(new DiagramNode(node.getLabel(), node.getPos2dX(), node.getPos2dY(), node.getColor()));
+            }
+        }
+        List<DiagramEdge> edges = new ArrayList<>();
+        if (assembly.getGraphEdges() != null) {
+            for (GraphEdgeDB edge : assembly.getGraphEdges()) {
+                // an edge with more than one segment (wrapping around the cell) is stored once per segment, and
+                // only the first one is flagged as in the 2D graph
+                if (edge.isInGraph2d()) {
+                    edges.add(new DiagramEdge(edge.getNode1Label(), edge.getNode2Label(), edge.getColor()));
+                }
+            }
+        }
+        String fileName = getPngFileName(baseName, EppicParams.ASSEMBLIES_DIAGRAM_FILES_SUFFIX, assembly.getId());
+        return new Diagram(assembly.getId(), fileName, nodes, edges);
     }
 
     private static String getPngFileName(String baseName, String suffix, int id) {
@@ -244,8 +320,15 @@ public class ThumbnailSpec {
     }
 
     /**
+     * 3 decimals, as in the coordinates, and no negative zero
+     */
+    private static String round(double v) {
+        return String.format(Locale.ROOT, "%.3f", v + 0.0).replace("-0.000", "0.000");
+    }
+
+    /**
      * A hash of everything the images depend on: the images, their chains, colours and operators (rounded, so
-     * that numerical noise doesn't count as a change), the given release date of the entry, which stands for its
+     * that numerical noise doesn't count as a change), the diagrams' nodes, positions, edges and colours, the given release date of the entry, which stands for its
      * coordinates, and {@link #RENDER_VERSION}.
      * @param releaseDate the release date of the entry, as stored in the db
      * @return the hex SHA-256
@@ -259,11 +342,20 @@ public class ThumbnailSpec {
                 sb.append(copy.source()).append(' ').append(copy.chain()).append(' ').append(copy.color());
                 if (copy.matrix() != null) {
                     for (double v : copy.matrix()) {
-                        // 3 decimals, as in the coordinates, and no negative zero
-                        sb.append(' ').append(String.format(Locale.ROOT, "%.3f", v + 0.0).replace("-0.000", "0.000"));
+                        sb.append(' ').append(round(v));
                     }
                 }
                 sb.append('\n');
+            }
+        }
+        for (Diagram diagram : diagrams) {
+            sb.append(diagram.fileName()).append('\n');
+            for (DiagramNode node : diagram.nodes()) {
+                sb.append(node.label()).append(' ').append(round(node.x())).append(' ').append(round(node.y()))
+                        .append(' ').append(node.color()).append('\n');
+            }
+            for (DiagramEdge edge : diagram.edges()) {
+                sb.append(edge.node1()).append('-').append(edge.node2()).append(' ').append(edge.color()).append('\n');
             }
         }
         try {

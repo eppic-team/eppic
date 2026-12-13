@@ -2,6 +2,7 @@ package eppic.imgs;
 
 import eppic.MolViewersHelper;
 import eppic.model.db.AssemblyDB;
+import eppic.model.db.GraphEdgeDB;
 import eppic.model.db.GraphNodeDB;
 import eppic.model.db.InterfaceClusterDB;
 import eppic.model.db.InterfaceDB;
@@ -15,6 +16,8 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 
 public class TestThumbnailSpec {
 
@@ -158,5 +161,58 @@ public class TestThumbnailSpec {
         PdbInfoDB moved = entry(false, List.of(interf(1, "A", "A", "-X,Y+1/2,-Z", 1)),
                 List.of(assembly(1, true, false, node("A_0", true, translation(1, 0, 0)))));
         assertNotEquals(fp, ThumbnailSpec.fromPdbInfo(moved).getFingerprint("2020-01-01"));
+    }
+
+    private static GraphNodeDB node2d(String label, double x, double y, String color) {
+        GraphNodeDB n = node(label, true, translation(0, 0, 0));
+        n.setInGraph2d(true);
+        n.setPos2dX(x);
+        n.setPos2dY(y);
+        n.setColor(color);
+        return n;
+    }
+
+    private static GraphEdgeDB edge(String n1, String n2, String color, boolean in2d) {
+        GraphEdgeDB e = new GraphEdgeDB();
+        e.setNode1Label(n1);
+        e.setNode2Label(n2);
+        e.setColor(color);
+        e.setInGraph2d(in2d);
+        return e;
+    }
+
+    @Test
+    public void testDiagrams() {
+        GraphNodeDB notIn2d = node("A_2", true, translation(0, 0, 0));
+        AssemblyDB a1 = assembly(1, true, false, node2d("A_0", 10.5, 20, "ff0000"), node2d("A_1", 110, 20, "ff0000"), notIn2d);
+        a1.setGraphEdges(new ArrayList<>(List.of(
+                edge("A_0", "A_1", "00ff00", true),
+                // a second segment of the same edge: not in the 2D graph
+                edge("A_0", "A_1", "00ff00", false),
+                edge("A_1", "A_2", "0000ff", false))));
+        AssemblyDB unitCell = assembly(0, false, true, node2d("A_0", 0, 0, "ff0000"));
+        unitCell.setGraphEdges(new ArrayList<>());
+        PdbInfoDB p = entry(false, List.of(), List.of(unitCell, a1));
+
+        ThumbnailSpec spec = ThumbnailSpec.fromPdbInfo(p);
+        // only the valid assembly
+        assertEquals(1, spec.getDiagrams().size());
+        assertEquals(2, spec.getNumPngs());
+        ThumbnailSpec.Diagram d = spec.getDiagrams().get(0);
+        assertEquals("1abc.diagram.1.75x75.png", d.fileName());
+        assertEquals(2, d.nodes().size());
+        assertEquals(1, d.edges().size());
+
+        String dot = GraphvizDiagramRenderer.getDot(d);
+        assertTrue(dot.startsWith("digraph \"Assembly 1\" {"));
+        assertTrue(dot.contains("size=\"1.0416666666666667,1.0416666666666667!\""));
+        assertTrue(dot.contains("\t\"A_0\" [ pos=\"10.5,20.0\" color=\"#ff0000\" fillcolor=\"#ff0000\"]\n"));
+        assertTrue(dot.contains("\t\"A_0\" -> \"A_1\" [ color=\"#00ff00\" ]\n"));
+        assertFalse(dot.contains("A_2"));
+
+        // the layout is part of the fingerprint
+        String fp = spec.getFingerprint("2020-01-01");
+        a1.getGraphNodes().get(0).setPos2dX(50);
+        assertNotEquals(fp, ThumbnailSpec.fromPdbInfo(p).getFingerprint("2020-01-01"));
     }
 }

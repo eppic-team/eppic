@@ -32,14 +32,15 @@ import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 
 /**
- * Renders the interface and assembly thumbnails of the given entries, separately from the EPPIC computation
- * (which then runs without -l), and uploads them to S3. For each entry:
+ * Renders the interface, assembly and assembly diagram thumbnails of the given entries, separately from the
+ * EPPIC computation (which then runs without -l nor -P), and uploads them to S3. For each entry:
  * <ol>
  *     <li>reads it from the db and builds its {@link ThumbnailSpec}: the chains and operators of every image;</li>
  *     <li>skips it if its {@link ImageRenderDB} record has the same fingerprint (unless -F), i.e. its images
  *     would come out the same as the ones already uploaded;</li>
  *     <li>downloads its asymmetric unit from the BinaryCIF repo and renders all its images with one PyMOL
- *     process ({@link PymolThumbnailRenderer});</li>
+ *     process ({@link PymolThumbnailRenderer}), and its assembly diagrams with graphviz from the 2D layout in the
+ *     db ({@link GraphvizDiagramRenderer});</li>
  *     <li>uploads them to every S3 endpoint given, and only then saves its record.</li>
  * </ol>
  * The scratch files of an entry are deleted as soon as it's done. An entry that fails is logged and has no
@@ -49,7 +50,7 @@ import java.util.zip.GZIPInputStream;
  * Run with {@code java -cp eppic-cli.jar eppic.imgs.RenderImages}
  */
 @Command(name = "RenderImages", mixinStandardHelpOptions = true,
-        description = "Renders the interface and assembly thumbnails of entries from the db and the BinaryCIF repo, and uploads them to S3")
+        description = "Renders the interface, assembly and assembly diagram thumbnails of entries from the db and the BinaryCIF repo, and uploads them to S3")
 public class RenderImages implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(RenderImages.class);
@@ -69,6 +70,10 @@ public class RenderImages implements Callable<Integer> {
     @Option(names = "-p", defaultValue = "/usr/bin/pymol", paramLabel = "<file>",
             description = "PyMOL executable, 3.1+ (for BinaryCIF). Default: ${DEFAULT-VALUE}")
     private File pymolExe;
+
+    @Option(names = "-G", defaultValue = "/usr/bin/dot", paramLabel = "<file>",
+            description = "Graphviz dot executable, for the assembly diagrams. Default: ${DEFAULT-VALUE}")
+    private File dotExe;
 
     @Option(names = "-s", required = true, paramLabel = "<dir>",
             description = "Scratch dir, for the coordinates and pngs of the entry being rendered")
@@ -131,6 +136,7 @@ public class RenderImages implements Callable<Integer> {
 
         Files.createDirectories(scratchDir.toPath());
         PymolThumbnailRenderer renderer = new PymolThumbnailRenderer(pymolExe, scratchDir, pymolTimeoutMinutes);
+        GraphvizDiagramRenderer diagramRenderer = new GraphvizDiagramRenderer(dotExe);
 
         int numRendered = 0;
         int numUnchanged = 0;
@@ -145,7 +151,7 @@ public class RenderImages implements Callable<Integer> {
             for (String entryId : entryIds) {
                 File entryDir = new File(scratchDir, entryId);
                 try {
-                    int n = processEntry(entryId, store, renderer, uploader, entryDir);
+                    int n = processEntry(entryId, store, renderer, diagramRenderer, uploader, entryDir);
                     if (n < 0) {
                         numUnchanged++;
                     } else {
@@ -178,7 +184,7 @@ public class RenderImages implements Callable<Integer> {
      * @return the number of images rendered, or -1 if the entry was skipped because its images didn't change
      */
     private int processEntry(String entryId, ImageRenderStore store, PymolThumbnailRenderer renderer,
-                             S3ImageUploader uploader, File entryDir) throws IOException, InterruptedException {
+                             GraphvizDiagramRenderer diagramRenderer, S3ImageUploader uploader, File entryDir) throws IOException, InterruptedException {
         ImageRenderStore.Entry entry = store.getEntry(entryId);
         if (entry == null) {
             throw new IOException("Entry " + entryId + " is not in the db");
@@ -199,10 +205,13 @@ public class RenderImages implements Callable<Integer> {
         }
 
         List<File> pngFiles = new ArrayList<>();
-        if (!spec.getImages().isEmpty()) {
+        if (spec.getNumPngs() > 0) {
             Files.createDirectories(entryDir.toPath());
-            File coordFile = downloadBcif(entryId, entryDir);
-            pngFiles = renderer.render(spec, coordFile, entryDir);
+            if (!spec.getImages().isEmpty()) {
+                File coordFile = downloadBcif(entryId, entryDir);
+                pngFiles.addAll(renderer.render(spec, coordFile, entryDir));
+            }
+            pngFiles.addAll(diagramRenderer.render(spec, entryDir));
             if (outDir != null) {
                 for (File png : pngFiles) {
                     Files.copy(png.toPath(), new File(outDir, png.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
