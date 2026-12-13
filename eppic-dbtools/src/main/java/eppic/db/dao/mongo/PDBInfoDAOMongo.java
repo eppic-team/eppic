@@ -90,8 +90,9 @@ public class PDBInfoDAOMongo implements PDBInfoDAO {
      * Reads the assemblies of the given entry from their collection and puts them in it.
      * An entry that was written before the assemblies had a collection of their own has them in
      * its PdbInfo document, so it comes with them already and there is nothing to read.
+     * Public for the callers that read the PdbInfo document themselves, e.g. with a projection of their own.
      */
-    private void readAssemblies(PdbInfoDB pdbInfo) {
+    public void readAssemblies(PdbInfoDB pdbInfo) {
         if (pdbInfo.getAssemblies() != null && !pdbInfo.getAssemblies().isEmpty()) {
             return;
         }

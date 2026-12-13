@@ -35,6 +35,8 @@
 		<biojava.version>7.4.0</biojava.version>
 		<!-- keep in sync with the jackson-databind that biojava brings in -->
 		<jackson.version>2.18.11</jackson.version>
+		<!-- AWS SDK v2, for the S3 uploads of the thumbnails (eppic-cli). 2.30+ for the checksum settings -->
+		<awssdk.version>2.31.0</awssdk.version>
 	</properties>
 
 	<build>

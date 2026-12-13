@@ -137,6 +137,29 @@
             <version>4.7.5</version>
         </dependency>
 
+        <!-- S3 uploads of the thumbnails rendered by eppic.imgs.RenderImages. With the plain url connection http
+             client, set explicitly in S3ImageUploader: the apache and netty ones are left out -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>${awssdk.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>apache-client</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>url-connection-client</artifactId>
+            <version>${awssdk.version}</version>
+        </dependency>
+
 	</dependencies>
 
 	<build>
