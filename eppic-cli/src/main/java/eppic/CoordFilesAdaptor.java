@@ -182,7 +182,7 @@ public class CoordFilesAdaptor {
 
         Chain c1 = s.getPolyChainByPDB(chainNameOrig1);
         Chain c2 = (Chain) s.getPolyChainByPDB(chainNameOrig2).clone();
-        List<Chain> nonPolyChains1 = s.getNonPolyChainsByPDB(chainNameOrig1);
+        List<Chain> nonPolyChains1 = new ArrayList<>(s.getNonPolyChainsByPDB(chainNameOrig1));
         List<Chain> nonPolyChains2 = new ArrayList<>();
         for (Chain nonPolyChain : s.getNonPolyChainsByPDB(chainNameOrig2)) {
             nonPolyChains2.add((Chain)nonPolyChain.clone());
@@ -202,9 +202,12 @@ public class CoordFilesAdaptor {
             if (ncsOp1 != null) {
                 c1 = (Chain) c1.clone();
                 Calc.transform(c1, ncsOp1);
-                for (Chain nonPolyChain1 : nonPolyChains1) {
-                    nonPolyChain1 = (Chain) nonPolyChain1.clone();
+                // the ligands of the first chain go with it: transformed copies replace the originals in the list
+                // (transforming a clone that is then dropped left them in the asymmetric unit)
+                for (int i = 0; i < nonPolyChains1.size(); i++) {
+                    Chain nonPolyChain1 = (Chain) nonPolyChains1.get(i).clone();
                     Calc.transform(nonPolyChain1, ncsOp1);
+                    nonPolyChains1.set(i, nonPolyChain1);
                 }
             }
             if (ncsOp2 != null) {
