@@ -32,7 +32,7 @@
 		<jgrapht.version>1.0.1</jgrapht.version>
 		<!-- Jersey 3, i.e. the jakarta.ws.rs namespace. Used by eppic-util (UniProt client) and eppic-rest -->
 		<jersey.version>3.1.12</jersey.version>
-		<biojava.version>7.4.0</biojava.version>
+		<biojava.version>7.5.0</biojava.version>
 		<!-- keep in sync with the jackson-databind that biojava brings in -->
 		<jackson.version>2.18.11</jackson.version>
 		<!-- AWS SDK v2, for the S3 uploads of the thumbnails (eppic-cli). 2.30+ for the checksum settings -->
