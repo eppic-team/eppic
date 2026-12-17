@@ -3,6 +3,7 @@ package eppic.cli;
 import eppic.EppicException;
 import eppic.EppicParams;
 import eppic.HomologsSearchMode;
+import eppic.db.mongoutils.MongoUtils;
 import picocli.CommandLine;
 import picocli.CommandLine.Option;
 
@@ -189,7 +190,7 @@ public class CommonCliParams {
 
     @Option(
             names = {"-M", "--upload-to-db"},
-            description = "Upload the results of each input straight to MongoDB (requires -G), " +
+            description = "Upload the results of each input straight to MongoDB (requires --db-connection-uri and --db-name), " +
                     "instead of serializing them to a zip file for a separate loading step (-w). " +
                     "Nothing but the images is written to the output dir: no serialized files and " +
                     "no finished file. Can be combined with -w to get both outputs."
@@ -205,7 +206,7 @@ public class CommonCliParams {
 
     @Option(
             names = "-U",
-            description = "Use local UniProt info via MongoDB (requires -G). " +
+            description = "Use local UniProt info via MongoDB (requires --db-connection-uri and --db-name). " +
                     "Otherwise UniProt REST API is used."
     )
     private boolean useLocalUniProtInfo = false;
@@ -218,11 +219,21 @@ public class CommonCliParams {
     private File configFile;
 
     @Option(
-            names = "-G",
-            paramLabel = "<file>",
-            description = "MongoDB config file for sequence search cache and local UniProt info."
+            names = "--db-connection-uri",
+            paramLabel = "<uri>",
+            description = "Connection URI of the MongoDB for sequence search cache, local UniProt info (-U) and results upload (-M), " +
+                    "with %%s:%%s in place of the user and password, e.g. mongodb://%%s:%%s@localhost:27017/admin. They are " +
+                    "filled in from the env variables " + MongoUtils.MONGO_USER_ENV_VAR + " and " +
+                    MongoUtils.MONGO_PASSWORD_ENV_VAR + ". Requires --db-name."
     )
-    private File dbConfigFile;
+    private String dbConnectionUri;
+
+    @Option(
+            names = "--db-name",
+            paramLabel = "<string>",
+            description = "Name of the database in the MongoDB given in --db-connection-uri."
+    )
+    private String dbName;
 
     // We parse the raw string from the CLI and convert it to HomologsSearchMode after parsing.
     @Option(
@@ -250,12 +261,12 @@ public class CommonCliParams {
             throw new EppicException(null, "Specified config file "+configFile+" doesn't exist",true);
         }
 
-        if (dbConfigFile!=null && !dbConfigFile.exists()) {
-            throw new EppicException(null, "Specified config file "+dbConfigFile+" doesn't exist",true);
+        if ((dbConnectionUri == null) != (dbName == null)) {
+            throw new EppicException(null, "Options --db-connection-uri and --db-name must be provided together", true);
         }
 
-        if (noBlast && dbConfigFile == null) {
-            throw new EppicException(null, "The no-blast mode (-B) requires using a db config file to query sequence search cache (-G)", true);
+        if (noBlast && dbConnectionUri == null) {
+            throw new EppicException(null, "The no-blast mode (-B) requires a db to query sequence search cache (--db-connection-uri and --db-name)", true);
         }
 
         if (homologsSearchMode==null) {
@@ -272,12 +283,12 @@ public class CommonCliParams {
             generateOutputCoordFiles = true;
         }
 
-        if (useLocalUniProtInfo && dbConfigFile == null) {
-            throw new EppicException(null, "A db config file must be provided (-G) when using local UniProt info from db (-U)", true);
+        if (useLocalUniProtInfo && dbConnectionUri == null) {
+            throw new EppicException(null, "A db must be provided (--db-connection-uri and --db-name) when using local UniProt info from db (-U)", true);
         }
 
-        if (uploadToDb && dbConfigFile == null) {
-            throw new EppicException(null, "A db config file must be provided (-G) when uploading results to db (-M)", true);
+        if (uploadToDb && dbConnectionUri == null) {
+            throw new EppicException(null, "A db must be provided (--db-connection-uri and --db-name) when uploading results to db (-M)", true);
         }
     }
 
@@ -316,7 +327,8 @@ public class CommonCliParams {
         eppicParams.setTempCoordFilesDir(tempCoordFilesDir);
 
         eppicParams.setConfigFile(configFile);
-        eppicParams.setDbConfigFile(dbConfigFile);
+        eppicParams.setDbConnectionUri(dbConnectionUri);
+        eppicParams.setDbName(dbName);
 
         return eppicParams;
     }

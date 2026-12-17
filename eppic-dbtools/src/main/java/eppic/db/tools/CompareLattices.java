@@ -1,8 +1,7 @@
 package eppic.db.tools;
 
 import com.mongodb.client.MongoDatabase;
-import eppic.db.mongoutils.DbPropertiesReader;
-import eppic.db.mongoutils.MongoUtils;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.db.tools.xtalforms.CrystalFormClusterer;
 import eppic.db.tools.xtalforms.DataApiEntityGroupSource;
 import eppic.db.tools.xtalforms.EntityGroup;
@@ -11,83 +10,73 @@ import eppic.db.tools.xtalforms.LatticeEntry;
 import eppic.db.tools.xtalforms.LatticeInterface;
 import eppic.db.tools.xtalforms.LatticeLoader;
 import eppic.db.tools.xtalforms.ReferenceFrames;
-import gnu.getopt.Getopt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Option;
 
-import java.io.File;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.concurrent.Callable;
 
 /**
  * Compares the lattices of 2 entries in the eppic db: the contact overlap score of all pairs of
  * their interfaces and the lattice overlap score, as {@link ClusterCrystalForms} does for all
  * pairs of entries in a sequence identity group.
  */
-public class CompareLattices {
+@Command(name = "CompareLattices", mixinStandardHelpOptions = true,
+        description = "Compares the lattices of 2 entries in the db")
+public class CompareLattices implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(CompareLattices.class);
 
     private static final int DEFAULT_LEVEL = 50;
 
+    @Option(names = "-f", required = true, paramLabel = "<string>", description = "First PDB id")
+    private String entryId1;
+
+    @Option(names = "-s", required = true, paramLabel = "<string>", description = "Second PDB id")
+    private String entryId2;
+
+    @Option(names = "-l", defaultValue = "" + DEFAULT_LEVEL, paramLabel = "<int>",
+            description = "Sequence identity level of the groups that make chains comparable: 30, 50, 70, 90, 95 or 100. " +
+                    "Default: ${DEFAULT-VALUE}")
+    private int level;
+
+    @Option(names = "-c", defaultValue = "" + CrystalFormClusterer.DEFAULT_CO_CUTOFF, paramLabel = "<float>",
+            description = "Contact overlap score cutoff for 2 interfaces to match. Default: ${DEFAULT-VALUE}")
+    private double coCutoff;
+
+    @Option(names = "-a", defaultValue = "" + CrystalFormClusterer.DEFAULT_MIN_AREA, paramLabel = "<float>",
+            description = "Minimum interface area, smaller interfaces are left out. Default: ${DEFAULT-VALUE}")
+    private double minArea;
+
+    @Option(names = "-u", defaultValue = DataApiEntityGroupSource.DEFAULT_BASE_URL, paramLabel = "<url>",
+            description = "Base URL of the RCSB PDB Data API. Default: ${DEFAULT-VALUE}")
+    private String dataApiUrl;
+
+    @Mixin
+    private DbCliParams dbCliParams;
+
     public static void main(String[] args) {
-        String help = "Usage: CompareLattices\n" +
-                " -f <string> : first PDB id\n" +
-                " -s <string> : second PDB id\n" +
-                " [-l <int>]  : sequence identity level of the groups that make chains comparable, one of " +
-                new TreeSet<>(DataApiEntityGroupSource.LEVELS) + ". Default " + DEFAULT_LEVEL + "\n" +
-                " [-c <float>]: contact overlap score cutoff for 2 interfaces to match. Default " +
-                CrystalFormClusterer.DEFAULT_CO_CUTOFF + "\n" +
-                " [-a <float>]: minimum interface area, smaller interfaces are left out. Default " +
-                CrystalFormClusterer.DEFAULT_MIN_AREA + "\n" +
-                " [-u <url>]  : base URL of the RCSB PDB Data API. Default " + DataApiEntityGroupSource.DEFAULT_BASE_URL + "\n" +
-                " [-g <file>] : the db config file. Default " + DbPropertiesReader.DEFAULT_CONFIG_FILE + "\n" +
-                "               The db user and password are read from env variables " + MongoUtils.MONGO_USER_ENV_VAR +
-                " and " + MongoUtils.MONGO_PASSWORD_ENV_VAR + "\n";
+        System.exit(new CommandLine(new CompareLattices()).execute(args));
+    }
 
-        String entryId1 = null;
-        String entryId2 = null;
-        int level = DEFAULT_LEVEL;
-        double coCutoff = CrystalFormClusterer.DEFAULT_CO_CUTOFF;
-        double minArea = CrystalFormClusterer.DEFAULT_MIN_AREA;
-        String dataApiUrl = DataApiEntityGroupSource.DEFAULT_BASE_URL;
-        File configFile = DbPropertiesReader.DEFAULT_CONFIG_FILE;
-
-        Getopt g = new Getopt("CompareLattices", args, "f:s:l:c:a:u:g:h?");
-        int c;
-        while ((c = g.getopt()) != -1) {
-            switch (c) {
-                case 'f' -> entryId1 = g.getOptarg().toLowerCase(Locale.ROOT);
-                case 's' -> entryId2 = g.getOptarg().toLowerCase(Locale.ROOT);
-                case 'l' -> level = Integer.parseInt(g.getOptarg());
-                case 'c' -> coCutoff = Double.parseDouble(g.getOptarg());
-                case 'a' -> minArea = Double.parseDouble(g.getOptarg());
-                case 'u' -> dataApiUrl = g.getOptarg();
-                case 'g' -> configFile = new File(g.getOptarg());
-                case 'h' -> {
-                    System.out.println(help);
-                    System.exit(0);
-                }
-                default -> {
-                    System.err.println(help);
-                    System.exit(1);
-                }
-            }
-        }
-        if (entryId1 == null || entryId2 == null) {
-            System.err.println("Both -f and -s must be given\n");
-            System.err.println(help);
-            System.exit(1);
-        }
+    @Override
+    public Integer call() {
+        entryId1 = entryId1.toLowerCase(Locale.ROOT);
+        entryId2 = entryId2.toLowerCase(Locale.ROOT);
         if (!DataApiEntityGroupSource.LEVELS.contains(level)) {
-            System.err.println("Level must be one of " + new TreeSet<>(DataApiEntityGroupSource.LEVELS));
-            System.exit(1);
+            throw new CommandLine.ParameterException(new CommandLine(this),
+                    "Level (-l) must be one of " + new TreeSet<>(DataApiEntityGroupSource.LEVELS));
         }
 
         try {
-            MongoDatabase mongoDb = ClusterCrystalForms.getMongoDatabase(configFile);
+            MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
             LatticeLoader loader = new LatticeLoader(mongoDb, new DataApiEntityGroupSource(dataApiUrl), level);
             Map<String, List<EntityGroup>> groups = loader.getEntityGroups(List.of(entryId1, entryId2));
             ReferenceFrames frames = ReferenceFrames.build(ReferenceFrames.flatten(groups));
@@ -95,7 +84,7 @@ public class CompareLattices {
             LatticeEntry second = loader.load(entryId2, groups.getOrDefault(entryId2, List.of()), frames);
             if (first == null || second == null) {
                 System.err.println("Both entries must be in the db and have contacts");
-                System.exit(1);
+                return 1;
             }
             System.out.printf("%s vs %s, groups at %d%%: %s vs %s%n", entryId1, entryId2, level, first.getGroups(), second.getGroups());
             if (!first.getGroups().equals(second.getGroups())) {
@@ -104,8 +93,9 @@ public class CompareLattices {
             print(new CrystalFormClusterer(minArea, coCutoff, CrystalFormClusterer.DEFAULT_LOS_CUTOFF).compare(first, second));
         } catch (Exception e) {
             logger.error("Comparison failed: {}", e.getMessage(), e);
-            System.exit(1);
+            return 1;
         }
+        return 0;
     }
 
     private static void print(LatticeComparison comparison) {

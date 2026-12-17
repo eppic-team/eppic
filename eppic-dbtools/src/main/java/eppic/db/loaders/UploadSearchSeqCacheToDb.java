@@ -1,18 +1,20 @@
 package eppic.db.loaders;
 
 import com.mongodb.client.MongoDatabase;
-import eppic.db.mongoutils.MongoUtils;
 import eppic.db.dao.DaoException;
 import eppic.db.dao.HitHspDAO;
 import eppic.db.dao.UniProtMetadataDAO;
 import eppic.db.dao.mongo.HitHspDAOMongo;
 import eppic.db.dao.mongo.UniProtMetadataDAOMongo;
-import eppic.db.mongoutils.DbPropertiesReader;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.model.db.HitHspDB;
 import eppic.model.db.UniProtMetadataDB;
-import gnu.getopt.Getopt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Option;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -20,6 +22,7 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 
 /**
  *
@@ -27,7 +30,9 @@ import java.util.List;
  * @author Jose Duarte
  * @since 3.2.0
  */
-public class UploadSearchSeqCacheToDb {
+@Command(name = "UploadSearchSeqCacheToDb", mixinStandardHelpOptions = true,
+        description = "Loads the hits of a sequence search to the sequence search cache in the db")
+public class UploadSearchSeqCacheToDb implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(UploadSearchSeqCacheToDb.class);
 
@@ -36,60 +41,32 @@ public class UploadSearchSeqCacheToDb {
     private static int couldntInsert = 0;
     private static int alreadyPresent = 0;
 
-    private static boolean full;
+    @Option(names = "-f", required = true, paramLabel = "<file>",
+            description = "The blast tabular format file containing all hits")
+    private File blastTabFile;
 
-    public static void main(String[] args) throws IOException, InterruptedException {
+    @Option(names = "-r", paramLabel = "<string>",
+            description = "UniRef type to be written to db, e.g. UniRef90. If not provided null is written")
+    private String uniRefType;
 
-        String help =
-                "Usage: UploadSearchSeqCacheToDb\n" +
-                        "  -f <file>    : the blast tabular format file containing all hits\n" +
-                        " [-g <file>]   : a configuration file containing the database access parameters, if not provided\n" +
-                        "                 the config will be read from file "+ DbPropertiesReader.DEFAULT_CONFIG_FILE_NAME+" in home dir\n" +
-                        " [-r <string>] : uniref type to be written to db, e.g. UniRef90. If not provided null is written\n" +
-                        " [-v <string>] : version of UniProt to be written to db, e.g. 2018_08. If not provided, null is written\n" +
-                        " [-F]          : whether FULL mode should be used. Otherwise INCREMENTAL mode. In FULL the collection \n" +
-                        "                 is dropped and indexes reset. FULL is much faster because it uses Mongo batch insert\n";
+    @Option(names = "-v", paramLabel = "<string>",
+            description = "Version of UniProt to be written to db, e.g. 2018_08. If not provided, null is written")
+    private String uniProtVersion;
 
-        File blastTabFile = null;
-        File configFile = DbPropertiesReader.DEFAULT_CONFIG_FILE;
-        String uniProtVersion = null;
-        String uniRefType = null;
-        full = false;
+    @Option(names = "-F",
+            description = "Use FULL mode, otherwise INCREMENTAL mode. In FULL the collection is dropped and indexes reset. " +
+                    "FULL is much faster because it uses Mongo batch insert")
+    private boolean full;
 
-        Getopt g = new Getopt("UploadSearchSeqCacheToDb", args, "f:g:r:v:Fh?");
-        int c;
-        while ((c = g.getopt()) != -1) {
-            switch(c){
-                case 'f':
-                    blastTabFile = new File(g.getOptarg());
-                    break;
-                case 'g':
-                    configFile = new File(g.getOptarg());
-                    break;
-                case 'r':
-                    uniRefType = g.getOptarg();
-                    break;
-                case 'v':
-                    uniProtVersion = g.getOptarg();
-                    break;
-                case 'F':
-                    full = true;
-                    break;
-                case 'h':
-                    System.out.println(help);
-                    System.exit(0);
-                    break;
-                case '?':
-                    System.err.println(help);
-                    System.exit(1);
-                    break; // getopt() already printed an error
-            }
-        }
+    @Mixin
+    private DbCliParams dbCliParams;
 
-        if (blastTabFile == null) {
-            System.err.println("A blast tabular format file must be provided with -f");
-            System.exit(1);
-        }
+    public static void main(String[] args) {
+        System.exit(new CommandLine(new UploadSearchSeqCacheToDb()).execute(args));
+    }
+
+    @Override
+    public Integer call() throws IOException {
 
         if (uniRefType == null) {
             logger.warn("UniRef type not passed with -r option. UniRef type won't be available in db.");
@@ -99,10 +76,7 @@ public class UploadSearchSeqCacheToDb {
             logger.warn("UniRef version not passed with -v option. Will not write a UniRef version to db.");
         }
 
-        DbPropertiesReader propsReader = new DbPropertiesReader(configFile);
-        String connUri = propsReader.getMongoUri();
-
-        MongoDatabase mongoDb = MongoUtils.getMongoDatabase(propsReader.getDbName(), connUri, MongoUtils.MONGO_USER_ENV_VAR, MongoUtils.MONGO_PASSWORD_ENV_VAR);
+        MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
 
         HitHspDAO hitHspDAO = new HitHspDAOMongo(mongoDb);
 
@@ -209,9 +183,10 @@ public class UploadSearchSeqCacheToDb {
             }
         }
 
+        return 0;
     }
 
-    private static void persistWrapper(HitHspDAO dao, List<HitHspDB> list) {
+    private void persistWrapper(HitHspDAO dao, List<HitHspDB> list) {
         if (full) {
             persistList(dao, list);
         } else {

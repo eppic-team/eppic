@@ -1,6 +1,5 @@
 package eppic.db.tools;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -35,8 +34,6 @@ import eppic.model.db.SeqClusterDB;
 public class DBHandler {
 
 	public static final String PERSISTENCE_UNIT_NAME = "eppicjpa";
-	public static final String DEFAULT_CONFIG_FILE_NAME = "eppic-db.properties";
-	public static final File DEFAULT_CONFIG_FILE = new File(System.getProperty("user.home"), DEFAULT_CONFIG_FILE_NAME);
 
 
 	private EntityManagerFactory emf;
@@ -45,9 +42,8 @@ public class DBHandler {
 	 * Constructor.
 	 *
 	 * @param dbName the database name
-	 * @param userConfigFile a user supplied config file, if null the default location {@link #DEFAULT_CONFIG_FILE} will be used.
 	 */
-	public DBHandler(String dbName, File userConfigFile) {
+	public DBHandler(String dbName) {
 
 	}
 

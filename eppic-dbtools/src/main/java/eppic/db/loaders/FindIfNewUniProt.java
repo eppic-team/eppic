@@ -2,12 +2,15 @@ package eppic.db.loaders;
 
 import com.mongodb.client.MongoDatabase;
 import eppic.db.mongoutils.ConfigurableMapper;
-import eppic.db.mongoutils.DbPropertiesReader;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.db.mongoutils.MongoUtils;
 import eppic.model.db.UniProtMetadataDB;
-import gnu.getopt.Getopt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Option;
 
 import java.io.File;
 import java.io.IOException;
@@ -15,85 +18,34 @@ import java.io.PrintWriter;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.file.Files;
-import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Callable;
 
 import static com.mongodb.client.model.Projections.excludeId;
 
-public class FindIfNewUniProt {
+@Command(name = "FindIfNewUniProt", mixinStandardHelpOptions = true,
+        description = "Finds out whether there is a UniProt release newer than the one in the db")
+public class FindIfNewUniProt implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(FindIfNewUniProt.class);
 
-    public static void main(String[] args) throws IOException, ExecutionException, InterruptedException {
+    @Option(names = "-u", required = true, paramLabel = "<url>",
+            description = "URL to a UniProt resource (e.g. FASTA file) from which the release date will be obtained by looking at http headers")
+    private String upUrl;
 
-        File configFile = null;
-        File outFile = null;
-        String dbName = null;
-        String upUrl = null;
-        boolean force = false;
+    @Option(names = "-o", required = true, paramLabel = "<file>",
+            description = "Output text file to write the new UniProt release version. If no new UniProt is available, then 'False' is written out")
+    private File outFile;
 
-        String help =
-                "Usage: FindIfNewUniProt\n" +
-                        "  -u <url>     : URL to a UniProt resource (e.g. FASTA file) from which the release date will\n" +
-                        "                 be obtained by looking at http headers\n" +
-                        "  -o <file>    : output text file to write the new UniProt release version. If no new UniProt\n" +
-                        "                 is available, then 'False' is written out\n" +
-                        "  -g <file>    : a configuration file containing the database access parameters\n" +
-                        " [-F]          : force new UniProt version: if this switch is provided we consider the online\n" +
-                        "                 UniProt version to be new, irrespective of the contents of the database\n" +
-                        " [-D <string>] : the database name to use. If not provided it is read from config file in -g\n";
+    @Option(names = "-F",
+            description = "Force new UniProt version: the online UniProt version is considered to be new, irrespective of the contents of the database")
+    private boolean force;
 
+    @Mixin
+    private DbCliParams dbCliParams;
 
-        Getopt g = new Getopt("FindPdbIdsToLoad", args, "D:u:o:g:Fh?");
-        int c;
-        while ((c = g.getopt()) != -1) {
-            switch (c) {
-                case 'D':
-                    dbName = g.getOptarg();
-                    break;
-                case 'u':
-                    upUrl = g.getOptarg();
-                    break;
-                case 'o':
-                    outFile = new File(g.getOptarg());
-                    break;
-                case 'g':
-                    configFile = new File(g.getOptarg());
-                    break;
-                case 'F':
-                    force = true;
-                    break;
-                case 'h':
-                    System.out.println(help);
-                    System.exit(0);
-                    break;
-                case '?':
-                    System.err.println(help);
-                    System.exit(1);
-                    break; // getopt() already printed an error
-            }
-        }
-
-        if (upUrl == null) {
-            System.err.println("A UniProt url must be provided with -u");
-            System.exit(1);
-        }
-        if (outFile == null) {
-            System.err.println("An output file path to write out the UniProt release version must be provided with -o");
-            System.exit(1);
-        }
-        if (configFile == null) {
-            System.err.println("A config file path must be provided with -g");
-            System.exit(1);
-        }
-
-        DbPropertiesReader propsReader = new DbPropertiesReader(configFile);
-        String connUri = propsReader.getMongoUri();
-        if (dbName == null) {
-            logger.info("No db name provided with -D. Reading it from config file {}", configFile);
-            dbName = propsReader.getDbName();
-        }
-
-        MongoDatabase mongoDb = MongoUtils.getMongoDatabase(dbName, connUri, MongoUtils.MONGO_USER_ENV_VAR, MongoUtils.MONGO_PASSWORD_ENV_VAR);
+    @Override
+    public Integer call() throws IOException {
+        MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
 
         String dbVersion = null;
 
@@ -125,6 +77,11 @@ public class FindIfNewUniProt {
                 pw.println("False");
             }
         }
+        return 0;
+    }
+
+    public static void main(String[] args) {
+        System.exit(new CommandLine(new FindIfNewUniProt()).execute(args));
     }
 
     private static String findUniProtVerFromUrl(String url) throws IOException {

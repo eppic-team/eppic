@@ -92,18 +92,19 @@ public class MongoUtils {
     }
 
     /**
-     * Reads configuration properties and create a connection to Mongo database using specified connection URI.
+     * Creates a connection to a Mongo database using the specified connection URI, filling in the user and password from env variables.
      *
      * @param dbName the Mongo database name
-     * @param connUriStr the Mongo connection URI
+     * @param connUriStr the Mongo connection URI, with %s:%s in place of the user and password
+     * @param mongoUserEnv the env variable with the user
+     * @param mongoPasswordEnv the env variable with the password
      * @return {@link com.mongodb.client.MongoDatabase} database
      */
     public static MongoDatabase getMongoDatabase(String dbName, String connUriStr, String mongoUserEnv, String mongoPasswordEnv) {
 
         int numPlaceHolders = (int) Pattern.compile("%s").matcher(connUriStr).results().count();
         if (numPlaceHolders != 2) {
-            logger.error("Mongo connection URI string [ {} ] does not contain exactly 2 placeholders. " +
-                    "Please check dw.db.connection.uri property", connUriStr);
+            logger.error("Mongo connection URI string [ {} ] does not contain exactly 2 placeholders (%s:%s) for the user and password", connUriStr);
             throw new IllegalArgumentException("Mongo connection URI string does not contain exactly 2 placeholders");
         }
 
@@ -116,11 +117,11 @@ public class MongoUtils {
         // whatever goes into the Mongo URI must be url encoded so that the URI is valid. Otherwise chars with a special URL semantic (which can typically appear in passwords) would break the URI
         mongoUser = URLEncoder.encode(mongoUser, StandardCharsets.UTF_8);
         mongoPassword = URLEncoder.encode(mongoPassword, StandardCharsets.UTF_8);
-        connUriStr = String.format(connUriStr, mongoUser, mongoPassword);
+        String connUriWithCredentials = String.format(connUriStr, mongoUser, mongoPassword);
 
         MongoClient mongoClient;
         try {
-            mongoClient = MongoClients.create(connUriStr);
+            mongoClient = MongoClients.create(connUriWithCredentials);
         } catch (Exception e) {
             logger.error("Cannot connect to mongodb using connection parameters: {}", connUriStr);
             throw e;

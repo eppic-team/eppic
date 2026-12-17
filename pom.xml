@@ -28,6 +28,7 @@
 		<!-- slf4j and log4j: keep in sync with the ones that biojava brings in -->
 		<slf4j.version>2.0.12</slf4j.version>
 		<log4j.version>2.25.5</log4j.version>
+		<picocli.version>4.7.5</picocli.version>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<jgrapht.version>1.0.1</jgrapht.version>
 		<!-- Jersey 3, i.e. the jakarta.ws.rs namespace. Used by eppic-util (UniProt client) and eppic-rest -->

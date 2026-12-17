@@ -1,8 +1,7 @@
 package eppic.db.tools;
 
 import com.mongodb.client.MongoDatabase;
-import eppic.db.mongoutils.DbPropertiesReader;
-import eppic.db.mongoutils.MongoUtils;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.db.tools.xtalforms.ClusteringWriter;
 import eppic.db.tools.xtalforms.CrystalFormClusterer;
 import eppic.db.tools.xtalforms.DataApiEntityGroupSource;
@@ -18,9 +17,12 @@ import eppic.db.tools.xtalforms.MongoClusteringWriter;
 import eppic.db.tools.xtalforms.ReferenceFrames;
 import eppic.db.tools.xtalforms.TsvClusteringWriter;
 import eppic.model.db.CrystalFormClusteringRunDB;
-import gnu.getopt.Getopt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Option;
 
 import java.io.File;
 import java.io.IOException;
@@ -33,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.Callable;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,7 +52,24 @@ import java.util.regex.Pattern;
  * {@link ReferenceFrames}). The contacts are those of the representative interfaces, in the
  * InterfaceContacts collection.
  */
-public class ClusterCrystalForms {
+@Command(name = "ClusterCrystalForms", mixinStandardHelpOptions = true, sortOptions = false,
+        description = "Clusters the crystallographic entries in the db into crystal forms. Entries are compared all against all " +
+                "within sets, and each set is clustered on its own",
+        footer = {"",
+                "Sets of entries:",
+                " - By composition (default): a set is the entries with the same composition, i.e. whose entities are " +
+                "in the same sequence identity groups, whatever the number of copies. Entities in no group (short " +
+                "peptides, nucleic acids) don't count, though their interfaces are still compared, by exact sequence. " +
+                "Each entry is in one set and gets one crystal form, and only entries with the same components, " +
+                "the ones that can have the same lattice, end up together.",
+                " - By entity (-e): a set is the entries with an entity in one sequence identity group, whatever else " +
+                "they contain, so heteromers and complexes are clustered once per group of their entities. It is " +
+                "useful to follow one protein across crystals of different composition: whether its interfaces " +
+                "recur in its crystals alone and in complex (e.g. free trypsin and trypsin with BPTI), or along " +
+                "series with varying partners (e.g. antibodies, nanobodies, chaperones), which by composition " +
+                "would be split into many small sets. It is slower: e.g. ribosomes are clustered once per group " +
+                "of their proteins, about 50 times."})
+public class ClusterCrystalForms implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(ClusterCrystalForms.class);
 
@@ -59,108 +79,84 @@ public class ClusterCrystalForms {
      */
     private static final int MAX_DEBUG_MATRIX_SIZE = 60;
 
+    @Option(names = "-i", paramLabel = "<string>",
+            description = "PDB id: the entries with the same composition as it are clustered. With -e, PDB id and author chain id, " +
+                    "e.g. 4hhbA: the entries with an entity in the sequence identity group of the chain's entity are clustered " +
+                    "(the chain can be left out if the entry has one group)")
+    private String entryString;
+
+    @Option(names = "-A",
+            description = "Cluster all entries in the db, in all their sets (ignores -i). Only entries with contacts stored can be " +
+                    "clustered, the others are left out")
+    private boolean all;
+
+    @Option(names = "-e", description = "Put entries in sets by entity instead of by composition, see below")
+    private boolean byEntity;
+
+    @Option(names = "-l", defaultValue = "" + DEFAULT_LEVEL, paramLabel = "<int>",
+            description = "Sequence identity level of the groups: 30, 50, 70, 90, 95 or 100. Default: ${DEFAULT-VALUE}")
+    private int level;
+
+    @Option(names = "-c", defaultValue = "" + CrystalFormClusterer.DEFAULT_CO_CUTOFF, paramLabel = "<float>",
+            description = "Contact overlap score cutoff for 2 interfaces to be the same. Default: ${DEFAULT-VALUE}")
+    private double coCutoff;
+
+    @Option(names = "-a", defaultValue = "" + CrystalFormClusterer.DEFAULT_MIN_AREA, paramLabel = "<float>",
+            description = "Minimum interface area, smaller interfaces are left out. Default: ${DEFAULT-VALUE}")
+    private double minArea;
+
+    @Option(names = "-s", defaultValue = "" + CrystalFormClusterer.DEFAULT_LOS_CUTOFF, paramLabel = "<float>",
+            description = "Lattice overlap score cutoff for 2 entries to be in the same crystal form. Default: ${DEFAULT-VALUE}")
+    private double losCutoff;
+
+    @Option(names = "-o", paramLabel = "<dir>",
+            description = "Write the results to tab separated files " + TsvClusteringWriter.CRYSTAL_FORMS_FILE + " and " +
+                    TsvClusteringWriter.INTERFACE_CLUSTERS_FILE + " in this dir")
+    private File outDir;
+
+    @Option(names = "-M",
+            description = "Write the results to the db (collections CrystalFormMember, GlobalInterfaceClusterMember and, when -A " +
+                    "finishes, CrystalFormClusteringRun). With -A all previous results at the level and grouping are replaced, " +
+                    "otherwise those of the set clustered")
+    private boolean writeToDb;
+
+    @Option(names = "-D",
+            description = "With -A -M, drop the collections first, removing all previous results of any level and grouping. For " +
+                    "reloading from scratch, e.g. every week: group ids change between PDB releases, so results of different " +
+                    "weeks can't be mixed")
+    private boolean drop;
+
+    @Option(names = "-d", description = "Print debug output: the lattice overlap matrix of small sets")
+    private boolean debug;
+
+    @Option(names = "-u", defaultValue = DataApiEntityGroupSource.DEFAULT_BASE_URL, paramLabel = "<url>",
+            description = "Base URL of the RCSB PDB Data API. Default: ${DEFAULT-VALUE}")
+    private String dataApiUrl;
+
+    @Mixin
+    private DbCliParams dbCliParams;
+
     public static void main(String[] args) {
-        String help = "Usage: ClusterCrystalForms\n" +
-                " -i <string> : PDB id: the entries with the same composition as it are clustered. With -e, PDB id and\n" +
-                "               author chain id, e.g. 4hhbA: the entries with an entity in the sequence identity group\n" +
-                "               of the chain's entity are clustered (the chain can be left out if the entry has one group)\n" +
-                " -A          : cluster all entries in the db, in all their sets (ignores -i). Only entries with\n" +
-                "               contacts stored can be clustered, the others are left out\n" +
-                " [-e]        : put entries in sets by entity instead of by composition, see below\n" +
-                " [-l <int>]  : sequence identity level of the groups, one of " + new TreeSet<>(DataApiEntityGroupSource.LEVELS) +
-                ". Default " + DEFAULT_LEVEL + "\n" +
-                " [-c <float>]: contact overlap score cutoff for 2 interfaces to be the same. Default " +
-                CrystalFormClusterer.DEFAULT_CO_CUTOFF + "\n" +
-                " [-a <float>]: minimum interface area, smaller interfaces are left out. Default " +
-                CrystalFormClusterer.DEFAULT_MIN_AREA + "\n" +
-                " [-s <float>]: lattice overlap score cutoff for 2 entries to be in the same crystal form. Default " +
-                CrystalFormClusterer.DEFAULT_LOS_CUTOFF + "\n" +
-                " [-o <dir>]  : write the results to tab separated files " + TsvClusteringWriter.CRYSTAL_FORMS_FILE +
-                " and " + TsvClusteringWriter.INTERFACE_CLUSTERS_FILE + " in this dir\n" +
-                " [-M]        : write the results to the db (collections CrystalFormMember, GlobalInterfaceClusterMember and,\n" +
-                "               when -A finishes, CrystalFormClusteringRun). With -A all previous results at the level and\n" +
-                "               grouping are replaced, otherwise those of the set clustered\n" +
-                " [-D]        : with -A -M, drop the collections first, removing all previous results of any level and\n" +
-                "               grouping. For reloading from scratch, e.g. every week: group ids change between PDB\n" +
-                "               releases, so results of different weeks can't be mixed\n" +
-                " [-d]        : print debug output: the lattice overlap matrix of small sets\n" +
-                " [-u <url>]  : base URL of the RCSB PDB Data API. Default " + DataApiEntityGroupSource.DEFAULT_BASE_URL + "\n" +
-                " [-g <file>] : the db config file. Default " + DbPropertiesReader.DEFAULT_CONFIG_FILE + "\n" +
-                "               The db user and password are read from env variables " + MongoUtils.MONGO_USER_ENV_VAR +
-                " and " + MongoUtils.MONGO_PASSWORD_ENV_VAR + "\n" +
-                "\n" +
-                "Entries are compared all against all within sets, and each set is clustered on its own:\n" +
-                " - By composition (default): a set is the entries with the same composition, i.e. whose entities are\n" +
-                "   in the same sequence identity groups, whatever the number of copies. Entities in no group (short\n" +
-                "   peptides, nucleic acids) don't count, though their interfaces are still compared, by exact sequence.\n" +
-                "   Each entry is in one set and gets one crystal form, and only entries with the same components,\n" +
-                "   the ones that can have the same lattice, end up together.\n" +
-                " - By entity (-e): a set is the entries with an entity in one sequence identity group, whatever else\n" +
-                "   they contain, so heteromers and complexes are clustered once per group of their entities. It is\n" +
-                "   useful to follow one protein across crystals of different composition: whether its interfaces\n" +
-                "   recur in its crystals alone and in complex (e.g. free trypsin and trypsin with BPTI), or along\n" +
-                "   series with varying partners (e.g. antibodies, nanobodies, chaperones), which by composition\n" +
-                "   would be split into many small sets. It is slower: e.g. ribosomes are clustered once per group\n" +
-                "   of their proteins, about 50 times.\n";
+        System.exit(new CommandLine(new ClusterCrystalForms()).execute(args));
+    }
 
-        String entryString = null;
-        boolean all = false;
-        Grouping grouping = Grouping.COMPOSITION;
-        int level = DEFAULT_LEVEL;
-        double coCutoff = CrystalFormClusterer.DEFAULT_CO_CUTOFF;
-        double minArea = CrystalFormClusterer.DEFAULT_MIN_AREA;
-        double losCutoff = CrystalFormClusterer.DEFAULT_LOS_CUTOFF;
-        File outDir = null;
-        boolean writeToDb = false;
-        boolean drop = false;
-        boolean debug = false;
-        String dataApiUrl = DataApiEntityGroupSource.DEFAULT_BASE_URL;
-        File configFile = DbPropertiesReader.DEFAULT_CONFIG_FILE;
-
-        Getopt g = new Getopt("ClusterCrystalForms", args, "i:Ael:c:a:s:o:MDdu:g:h?");
-        int c;
-        while ((c = g.getopt()) != -1) {
-            switch (c) {
-                case 'i' -> entryString = g.getOptarg();
-                case 'A' -> all = true;
-                case 'e' -> grouping = Grouping.ENTITY;
-                case 'l' -> level = Integer.parseInt(g.getOptarg());
-                case 'c' -> coCutoff = Double.parseDouble(g.getOptarg());
-                case 'a' -> minArea = Double.parseDouble(g.getOptarg());
-                case 's' -> losCutoff = Double.parseDouble(g.getOptarg());
-                case 'o' -> outDir = new File(g.getOptarg());
-                case 'M' -> writeToDb = true;
-                case 'D' -> drop = true;
-                case 'd' -> debug = true;
-                case 'u' -> dataApiUrl = g.getOptarg();
-                case 'g' -> configFile = new File(g.getOptarg());
-                case 'h' -> {
-                    System.out.println(help);
-                    System.exit(0);
-                }
-                default -> {
-                    System.err.println(help);
-                    System.exit(1);
-                }
-            }
-        }
+    @Override
+    public Integer call() {
         if (!all && entryString == null) {
-            System.err.println("Either -i or -A must be given\n");
-            System.err.println(help);
-            System.exit(1);
+            throw new CommandLine.ParameterException(new CommandLine(this), "Either -i or -A must be given");
         }
         if (!DataApiEntityGroupSource.LEVELS.contains(level)) {
-            System.err.println("Level must be one of " + new TreeSet<>(DataApiEntityGroupSource.LEVELS));
-            System.exit(1);
+            throw new CommandLine.ParameterException(new CommandLine(this),
+                    "Level (-l) must be one of " + new TreeSet<>(DataApiEntityGroupSource.LEVELS));
         }
         if (drop && !(all && writeToDb)) {
-            System.err.println("-D can only be used with -A and -M");
-            System.exit(1);
+            throw new CommandLine.ParameterException(new CommandLine(this), "-D can only be used with -A and -M");
         }
+        Grouping grouping = byEntity ? Grouping.ENTITY : Grouping.COMPOSITION;
 
         logger.info("ClusterCrystalForms, eppic {} ({})", BuildInfo.VERSION, BuildInfo.GIT_SHA);
         try {
-            MongoDatabase mongoDb = getMongoDatabase(configFile);
+            MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
             LatticeLoader loader = new LatticeLoader(mongoDb, new DataApiEntityGroupSource(dataApiUrl), level);
             CrystalFormClusterer clusterer = new CrystalFormClusterer(minArea, coCutoff, losCutoff);
             String description = String.format(Locale.ROOT, "ClusterCrystalForms %s, by %s, level %d%%, min area %.1f, " +
@@ -182,8 +178,9 @@ public class ClusterCrystalForms {
             }
         } catch (Exception e) {
             logger.error("Clustering failed: {}", e.getMessage(), e);
-            System.exit(1);
+            return 1;
         }
+        return 0;
     }
 
     private static void clusterSetOf(String entryString, LatticeLoader loader, Grouping grouping, CrystalFormClusterer clusterer,
@@ -359,11 +356,5 @@ public class ClusterCrystalForms {
             sb.append('\n');
         }
         System.out.print(sb);
-    }
-
-    static MongoDatabase getMongoDatabase(File configFile) throws IOException {
-        DbPropertiesReader reader = new DbPropertiesReader(configFile);
-        return MongoUtils.getMongoDatabase(reader.getDbName(), reader.getMongoUri(),
-                MongoUtils.MONGO_USER_ENV_VAR, MongoUtils.MONGO_PASSWORD_ENV_VAR);
     }
 }

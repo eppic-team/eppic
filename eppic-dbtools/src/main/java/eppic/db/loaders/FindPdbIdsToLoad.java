@@ -4,10 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.mongodb.client.MongoDatabase;
-import eppic.db.mongoutils.DbPropertiesReader;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.db.mongoutils.MongoUtils;
 import eppic.model.db.*;
-import gnu.getopt.Getopt;
 import org.rcsb.cif.CifIO;
 import org.rcsb.cif.model.CifFile;
 import org.rcsb.cif.model.StrColumn;
@@ -18,6 +17,10 @@ import org.rcsb.cif.schema.mm.MmCifBlock;
 import org.rcsb.cif.schema.mm.MmCifFile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Option;
 
 import java.io.*;
 import java.net.MalformedURLException;
@@ -26,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.stream.Collectors;
@@ -35,102 +39,58 @@ import java.util.zip.GZIPOutputStream;
 import static com.mongodb.client.model.Projections.*;
 import static com.mongodb.client.model.Projections.include;
 
-public class FindPdbIdsToLoad {
+@Command(name = "FindPdbIdsToLoad", mixinStandardHelpOptions = true,
+        description = "Finds the PDB ids that need to be loaded to the db, by comparing it to the PDB archive contents")
+public class FindPdbIdsToLoad implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(FindPdbIdsToLoad.class);
 
     private static final List<Class<?>> COLLECTIONS_TO_RESET = List.of(PdbInfoDB.class, AssemblyDB.class, InterfaceResidueFeaturesDB.class, InterfaceContactsDB.class, HitHspDB.class, UniProtInfoDB.class, UniProtMetadataDB.class);
     private static final String DEFAULT_CIF_BASE_URL = "https://models.rcsb.org/";
 
-    private static String dbName = null;
-    private static File configFile = null;
-    private static boolean full = false;
-    private static String jsonGzUrl = null;
-    private static String baseCifUrl = null;
-    private static boolean isBcifRepo = false;
-    private static File outUpdateFile = null;
-    private static File outObsoleteFile = null;
-    private static int numThreads = 1;
-    private static Set<String> excludeIds;
+    @Option(names = "-l", required = true, paramLabel = "<url>",
+            description = "URL to json.gz file with PDB archive contents")
+    private String jsonGzUrl;
 
-    public static void main(String[] args) throws IOException, ExecutionException, InterruptedException {
+    @Option(names = "-o", required = true, paramLabel = "<file>",
+            description = "Output json.gz file to write the list of PDB ids that need updating")
+    private File outUpdateFile;
 
-        String help =
-                "Usage: FindPdbIdsToLoad\n" +
-                        "  -l <url>     : URL to json.gz file with PDB archive contents\n" +
-                        "  -o <file>    : output json.gz file to write the list of PDB ids that need updating\n" +
-                        "  -O <file>    : output json.gz file to write the list of PDB ids that are obsoleted\n" +
-                        "  -g <file>    : a configuration file containing the database access parameters\n" +
-                        " [-D <string>] : the database name to use. If not provided it is read from config file in -g\n" +
-                        " [-n <int>]    : number of threads for parsing CIF files to filter valid entries \n" +
-                        " [-b <url>]    : base URL for grabbing CIF.gz or BCIF.gz PDB archive files. If %s placeholder\n" +
-                        "                 present, it is replaced by the 2 middle letters from the PDB id\n" +
-                        " [-B]          : base URL refers to a BCIF.gz repo. If not provided defaults to a CIF.gz repo\n" +
-                        " [-F]          : whether FULL mode should be used: the DB collections are wiped and recreated. \n" +
-                        " [-x] <string> : comma separated list of PDB ids to exclude";
+    @Option(names = "-O", required = true, paramLabel = "<file>",
+            description = "Output json.gz file to write the list of PDB ids that are obsoleted")
+    private File outObsoleteFile;
 
+    @Option(names = "-n", defaultValue = "1", paramLabel = "<int>",
+            description = "Number of threads for parsing CIF files to filter valid entries. Default: ${DEFAULT-VALUE}")
+    private int numThreads;
 
-        Getopt g = new Getopt("FindPdbIdsToLoad", args, "D:l:o:O:n:b:Bg:Fx:h?");
-        int c;
-        while ((c = g.getopt()) != -1) {
-            switch (c) {
-                case 'D':
-                    dbName = g.getOptarg();
-                    break;
-                case 'l':
-                    jsonGzUrl = g.getOptarg();
-                    break;
-                case 'o':
-                    outUpdateFile = new File(g.getOptarg());
-                    break;
-                case 'O':
-                    outObsoleteFile = new File(g.getOptarg());
-                    break;
-                case 'n':
-                    numThreads = Integer.parseInt(g.getOptarg());
-                    break;
-                case 'b':
-                    baseCifUrl = g.getOptarg();
-                    break;
-                case 'B':
-                    isBcifRepo = true;
-                    break;
-                case 'g':
-                    configFile = new File(g.getOptarg());
-                    break;
-                case 'F':
-                    full = true;
-                    break;
-                case 'x':
-                    excludeIds = Set.of(g.getOptarg().split(","));
-                    break;
-                case 'h':
-                    System.out.println(help);
-                    System.exit(0);
-                    break;
-                case '?':
-                    System.err.println(help);
-                    System.exit(1);
-                    break; // getopt() already printed an error
-            }
-        }
+    @Option(names = "-b", paramLabel = "<url>",
+            description = "Base URL for grabbing CIF.gz or BCIF.gz PDB archive files. If %%s placeholder present, it is replaced by " +
+                    "the 2 middle letters from the PDB id. Default: " + DEFAULT_CIF_BASE_URL)
+    private String baseCifUrl;
 
-        if (jsonGzUrl == null) {
-            System.err.println("A json gz url must be provided with -l");
-            System.exit(1);
-        }
-        if (outUpdateFile == null) {
-            System.err.println("An output file path to write out the PDB ids that need updating (as json.gz) must be provided with -o");
-            System.exit(1);
-        }
-        if (outObsoleteFile == null) {
-            System.err.println("An output file path to write out the PDB ids that are obsoleted (as json.gz) must be provided with -O");
-            System.exit(1);
-        }
-        if (configFile == null) {
-            System.err.println("A config file path must be provided with -g");
-            System.exit(1);
-        }
+    @Option(names = "-B",
+            description = "Base URL refers to a BCIF.gz repo. If not provided defaults to a CIF.gz repo")
+    private boolean isBcifRepo;
+
+    @Option(names = "-F",
+            description = "Use FULL mode: the DB collections are wiped and recreated")
+    private boolean full;
+
+    @Option(names = "-x", split = ",", paramLabel = "<string>",
+            description = "Comma separated list of PDB ids to exclude")
+    private Set<String> excludeIds;
+
+    @Mixin
+    private DbCliParams dbCliParams;
+
+    public static void main(String[] args) {
+        System.exit(new CommandLine(new FindPdbIdsToLoad()).execute(args));
+    }
+
+    @Override
+    public Integer call() throws IOException, ExecutionException, InterruptedException {
+
         if (baseCifUrl == null) {
             logger.warn("Base CIF URL not provided. Using default: {}", DEFAULT_CIF_BASE_URL);
             baseCifUrl = DEFAULT_CIF_BASE_URL;
@@ -143,14 +103,7 @@ public class FindPdbIdsToLoad {
             logger.info("Considering base URL {} a CIF.gz repo", baseCifUrl);
         }
 
-        DbPropertiesReader propsReader = new DbPropertiesReader(configFile);
-        String connUri = propsReader.getMongoUri();
-        if (dbName == null) {
-            logger.info("No db name provided with -D. Reading it from config file {}", configFile);
-            dbName = propsReader.getDbName();
-        }
-
-        MongoDatabase mongoDb = MongoUtils.getMongoDatabase(dbName, connUri, MongoUtils.MONGO_USER_ENV_VAR, MongoUtils.MONGO_PASSWORD_ENV_VAR);
+        MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
 
         if (full) {
             // remove content and create collections and index
@@ -199,9 +152,10 @@ public class FindPdbIdsToLoad {
         logger.info("Final stats. To be loaded (MISSING): {}. To be reloaded (UPDATED): {}. Total to update: {}", numMissing, numOutdated, numMissing + numOutdated);
 
         writeDiffToOutputFiles(filteredCandidates);
+        return 0;
     }
 
-    private static void writeDiffToOutputFiles(Map<String, UpdateType> candidates) throws IOException {
+    private void writeDiffToOutputFiles(Map<String, UpdateType> candidates) throws IOException {
         ObjectWriter ow = new ObjectMapper().writer().withDefaultPrettyPrinter();
 
         // IMPORTANT: we want a shuffle update list so that update process will spread jobs randomly (avoiding large PDB entries in same batch)
@@ -233,7 +187,7 @@ public class FindPdbIdsToLoad {
      * @return
      * @throws UncheckedIOException if an IOException happens when reading url
      */
-    private static boolean isValidEntry(String pdbId) {
+    private boolean isValidEntry(String pdbId) {
         String expandedBaseCifUrl = baseCifUrl;
         if (baseCifUrl.contains("%s")) {
             String hash = pdbId.substring(1, 3);
@@ -279,7 +233,7 @@ public class FindPdbIdsToLoad {
      * @return
      * @throws IOException
      */
-    private static Map<String, OffsetDateTime> getAllCurrentPdbIds() throws IOException {
+    private Map<String, OffsetDateTime> getAllCurrentPdbIds() throws IOException {
         ObjectMapper mapper = new ObjectMapper();
         URL url;
         try {

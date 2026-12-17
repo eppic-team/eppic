@@ -869,7 +869,7 @@ public class Main {
 			// no finished file here: the db record is what says the entry is done. The
 			// uploader is created per entry, but the mongo client behind it is a jvm-wide
 			// singleton, so this does not open a connection per entry
-			new DbUploader(params.getDbConfigFile())
+			new DbUploader(params.getDbName(), params.getDbConnectionUri())
 					.upload(modelAdaptor.getPdbInfo(), modelAdaptor.getInterfFeatures(), modelAdaptor.getInterfContacts());
 		}
 

@@ -278,7 +278,8 @@ public class EppicParams {
 	
 	private File configFile;
 
-	private File dbConfigFile;
+	private String dbConnectionUri;
+	private String dbName;
 	
 	private boolean debug;
 	
@@ -740,13 +741,24 @@ public class EppicParams {
         this.configFile = configFile;
     }
 
-	public File getDbConfigFile() {
-		return dbConfigFile;
+	/**
+	 * The connection URI of the db, with %s:%s in place of the user and password, or null if no db is used
+	 */
+	public String getDbConnectionUri() {
+		return dbConnectionUri;
 	}
 
-    public void setDbConfigFile(File dbConfigFile) {
-        this.dbConfigFile = dbConfigFile;
-    }
+	public void setDbConnectionUri(String dbConnectionUri) {
+		this.dbConnectionUri = dbConnectionUri;
+	}
+
+	public String getDbName() {
+		return dbName;
+	}
+
+	public void setDbName(String dbName) {
+		this.dbName = dbName;
+	}
 	
 	public boolean getDebug() {
 		return debug;

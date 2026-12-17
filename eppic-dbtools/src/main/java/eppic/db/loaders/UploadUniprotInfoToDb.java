@@ -8,14 +8,18 @@ import eppic.db.mongoutils.MongoUtils;
 import eppic.db.dao.DaoException;
 import eppic.db.dao.UniProtInfoDAO;
 import eppic.db.dao.mongo.UniProtInfoDAOMongo;
-import eppic.db.mongoutils.DbPropertiesReader;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.model.db.UniProtInfoDB;
-import gnu.getopt.Getopt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Option;
 
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -30,7 +34,10 @@ import java.util.zip.GZIPInputStream;
  * @author Jose Duarte
  * @since 3.2.0
  */
-public class UploadUniprotInfoToDb {
+@Command(name = "UploadUniprotInfoToDb", mixinStandardHelpOptions = true,
+        description = "Reads all unique UniRef ids present in the .m8 file (output of blast/mmseqs), then retrieves the sequence " +
+                "and taxonomy data (only last taxon) from the UniRef FASTA file and finally persists the data to db")
+public class UploadUniprotInfoToDb implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(UploadUniprotInfoToDb.class);
 
@@ -47,60 +54,28 @@ public class UploadUniprotInfoToDb {
 
     private static Set<String> notInFastaUniIds = new HashSet<>();
 
-    private static boolean full;
+    @Option(names = "-f", required = true, paramLabel = "<file>",
+            description = "The blast tabular format file containing all hits")
+    private File blastTabFile;
 
+    @Option(names = "-a", required = true, paramLabel = "<file>",
+            description = "UniRef FASTA file (plain text or gzipped, if gzipped must have .gz suffix)")
+    private File unirefFastaFile;
 
-    public static void main(String[] args) throws IOException, InterruptedException {
+    @Option(names = "-F",
+            description = "Use FULL mode, otherwise INCREMENTAL mode. In FULL the collection is dropped and indexes reset. " +
+                    "FULL is much faster because it uses Mongo batch insert")
+    private boolean full;
 
-        String help =
-                        "Usage: UploadUniprotInfoToDb\n" +
-                        "  -f <file>    : the blast tabular format file containing all hits\n" +
-                        "  -a <file>    : UniRef FASTA file (plain text or gzipped, if gzipped must have .gz suffix)\n" +
-                        " [-g <file>]   : a configuration file containing the database access parameters, if not provided\n" +
-                        "                 the config will be read from file "+ DbPropertiesReader.DEFAULT_CONFIG_FILE_NAME+" in home dir\n" +
-                        " [-F]          : whether FULL mode should be used. Otherwise INCREMENTAL mode. In FULL the collection \n" +
-                        "                 is dropped and indexes reset. FULL is much faster because it uses Mongo batch insert\n" +
-                        "Reads all unique UniRef ids present in the .m8 file (output of blast/mmseqs), \n" +
-                        "then retrieves the sequence and taxonomy data (only last taxon) from the UniRef FASTA file and\n" +
-                        "finally persists the data to db\n";
+    @Mixin
+    private DbCliParams dbCliParams;
 
+    public static void main(String[] args) {
+        System.exit(new CommandLine(new UploadUniprotInfoToDb()).execute(args));
+    }
 
-        File blastTabFile = null;
-        File unirefFastaFile = null;
-        File configFile = DbPropertiesReader.DEFAULT_CONFIG_FILE;
-        full = false;
-
-        Getopt g = new Getopt("UploadSearchSeqCacheToDb", args, "f:a:g:Fh?");
-        int c;
-        while ((c = g.getopt()) != -1) {
-            switch(c){
-                case 'f':
-                    blastTabFile = new File(g.getOptarg());
-                    break;
-                case 'a':
-                    unirefFastaFile = new File(g.getOptarg());
-                    break;
-                case 'g':
-                    configFile = new File(g.getOptarg());
-                    break;
-                case 'F':
-                    full = true;
-                    break;
-                case 'h':
-                    System.out.println(help);
-                    System.exit(0);
-                    break;
-                case '?':
-                    System.err.println(help);
-                    System.exit(1);
-                    break; // getopt() already printed an error
-            }
-        }
-
-        if (blastTabFile == null) {
-            System.err.println("A blast tabular format file must be provided with -f");
-            System.exit(1);
-        }
+    @Override
+    public Integer call() throws IOException, InterruptedException {
 
         logger.info("Parsing file {}", blastTabFile);
 
@@ -108,10 +83,7 @@ public class UploadUniprotInfoToDb {
 
         logger.info("A total of {} unique UniProt/Parc ids were found in file {}", uniqueIds.size(), blastTabFile);
 
-        DbPropertiesReader propsReader = new DbPropertiesReader(configFile);
-        String connUri = propsReader.getMongoUri();
-
-        MongoDatabase mongoDb = MongoUtils.getMongoDatabase(propsReader.getDbName(), connUri, MongoUtils.MONGO_USER_ENV_VAR, MongoUtils.MONGO_PASSWORD_ENV_VAR);
+        MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
 
         if (full) {
             logger.info("FULL mode: dropping collection and recreating index");
@@ -142,6 +114,7 @@ public class UploadUniprotInfoToDb {
             logger.info("{} entries (out of {}) could not be retrieved via JAPI", couldntFindInRestApi, notInFastaUniIds.size());
         }
 
+        return 0;
     }
 
     /**
@@ -151,7 +124,7 @@ public class UploadUniprotInfoToDb {
      * @param uniqueIds the ids for which we want to extract info from the FASTA file
      * @throws IOException if problems when parsing FASTA file
      */
-    private static void retrieveInfoAndPersist(MongoDatabase mongoDb, File fastaFile, Set<String> uniqueIds) throws IOException {
+    private void retrieveInfoAndPersist(MongoDatabase mongoDb, File fastaFile, Set<String> uniqueIds) throws IOException {
 
         logger.info("Proceeding to parse info from FASTA file {} and persist it.", fastaFile);
 
@@ -249,7 +222,7 @@ public class UploadUniprotInfoToDb {
      * subsequently persist the info to db via JPA.
      * @param notInFastaUniIds a list of UniRef ids that were not found in FASTA file
      */
-    private static void retrieveFromRestApiAndPersist(MongoDatabase mongoDb, Set<String> notInFastaUniIds) {
+    private void retrieveFromRestApiAndPersist(MongoDatabase mongoDb, Set<String> notInFastaUniIds) {
 
         UniProtConnection uc = new UniProtConnection();
         UniProtInfoDAO dao = new UniProtInfoDAOMongo(mongoDb);
@@ -281,7 +254,7 @@ public class UploadUniprotInfoToDb {
 
     }
 
-    private static void persistWrapper(UniProtInfoDAO dao, List<UniProtInfoDB> uniEntries) {
+    private void persistWrapper(UniProtInfoDAO dao, List<UniProtInfoDB> uniEntries) {
         // TODO what to do if it's a isoform id? (i.e. with a "-")
 
         if (full) {
@@ -291,7 +264,7 @@ public class UploadUniprotInfoToDb {
         }
     }
 
-    private static void persistOne(UniProtInfoDAO dao, UniProtInfoDB uniEntry) {
+    private void persistOne(UniProtInfoDAO dao, UniProtInfoDB uniEntry) {
 
         countDone ++;
 
@@ -316,7 +289,7 @@ public class UploadUniprotInfoToDb {
         }
     }
 
-    private static void persistList(UniProtInfoDAO dao, List<UniProtInfoDB> uniEntries) {
+    private void persistList(UniProtInfoDAO dao, List<UniProtInfoDB> uniEntries) {
 
         countDone += uniEntries.size();
 

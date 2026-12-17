@@ -134,7 +134,7 @@
         <dependency>
             <groupId>info.picocli</groupId>
             <artifactId>picocli</artifactId>
-            <version>4.7.5</version>
+            <version>${picocli.version}</version>
         </dependency>
 
         <!-- S3 uploads of the thumbnails rendered by eppic.imgs.RenderImages. With the plain url connection http

@@ -535,10 +535,10 @@ public class ChainEvolContext implements Serializable {
 		if (!queryIsUniProt) {
 			// the cache is keyed by UniProt reference, it can't have anything for a query without one
 			cachedHitList = null;
-		} else if (params.getDbConfigFile()!=null) {
+		} else if (params.getDbConnectionUri()!=null) {
 			cachedHitList = getCachedHspsForQuery(getQuery(), queryInterv);
 		} else {
-			LOGGER.info("Not using sequence search cache from db because the db config file was not supplied.");
+			LOGGER.info("Not using sequence search cache from db because no db was supplied.");
 			cachedHitList = null;
 		}
 

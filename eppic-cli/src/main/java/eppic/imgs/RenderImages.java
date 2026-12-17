@@ -1,13 +1,13 @@
 package eppic.imgs;
 
 import com.mongodb.client.MongoDatabase;
-import eppic.db.mongoutils.DbPropertiesReader;
-import eppic.db.mongoutils.MongoUtils;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.model.db.ImageRenderDB;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 
 import java.io.BufferedInputStream;
@@ -59,9 +59,8 @@ public class RenderImages implements Callable<Integer> {
             description = "File with the entry ids to render, one per line")
     private File listFile;
 
-    @Option(names = "-g", required = true, paramLabel = "<file>",
-            description = "The db config file (eppic.app.properties). Mongo credentials from the MONGO_USER and MONGO_PWD env vars")
-    private File dbConfigFile;
+    @Mixin
+    private DbCliParams dbCliParams;
 
     @Option(names = "-b", required = true, paramLabel = "<url>",
             description = "Base url of the BinaryCIF repo: entries are read from <url><id>.bcif.gz")
@@ -128,9 +127,7 @@ public class RenderImages implements Callable<Integer> {
             Files.createDirectories(outDir.toPath());
         }
 
-        DbPropertiesReader reader = new DbPropertiesReader(dbConfigFile);
-        MongoDatabase mongoDb = MongoUtils.getMongoDatabase(reader.getDbName(), reader.getMongoUri(),
-                MongoUtils.MONGO_USER_ENV_VAR, MongoUtils.MONGO_PASSWORD_ENV_VAR);
+        MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
         ImageRenderStore store = new ImageRenderStore(mongoDb);
         store.ensureIndices();
 

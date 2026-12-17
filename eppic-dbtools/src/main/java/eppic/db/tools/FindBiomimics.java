@@ -2,7 +2,6 @@ package eppic.db.tools;
 
 import static eppic.db.tools.helpers.Interface.*;
 
-import java.io.File;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -362,9 +361,7 @@ public class FindBiomimics {
 				"  -p <string> : input pdbCode \n"+
 				"  -c <string> : chainId\n"+
 				" [-l <int>  ] : sequence cluster level to be used (default "+DEFAULT_SEQ_CLUSTER_LEVEL.getLevel()+"\n"+
-				" [-o <float>] : minimum Jaccard overlap required to cluster interfaces (default "+DEFAULT_JACCARD_OVERLAP_THRESHOLD+"\n"+
-				" [-g <file> ] : a configuration file containing the database access parameters, if not provided\n" +
-				"                the config will be read from file "+DBHandler.DEFAULT_CONFIG_FILE_NAME+" in home dir\n";
+				" [-o <float>] : minimum Jaccard overlap required to cluster interfaces (default "+DEFAULT_JACCARD_OVERLAP_THRESHOLD+"\n";
 		
 		
 		String dbName = null;
@@ -372,9 +369,8 @@ public class FindBiomimics {
 		String chainId = null;
 		SeqClusterLevel seqClusterLevel = DEFAULT_SEQ_CLUSTER_LEVEL;
 		double overlapThreshold = DEFAULT_JACCARD_OVERLAP_THRESHOLD;
-		File configFile = null;
 		
-		Getopt g = new Getopt("FindBiomimics", args, "D:p:c:l:o:g:h?");
+		Getopt g = new Getopt("FindBiomimics", args, "D:p:c:l:o:h?");
 		int c;
 		while ((c = g.getopt()) != -1) {
 			switch(c){
@@ -392,9 +388,6 @@ public class FindBiomimics {
 				break;
 			case 'o':
 				overlapThreshold = Double.parseDouble(g.getOptarg());
-				break;
-			case 'g':
-				configFile = new File(g.getOptarg());
 				break;
 			case 'h':
 				System.out.println(help);
@@ -417,7 +410,7 @@ public class FindBiomimics {
 		}
 		
 		
-		DBHandler dbh = new DBHandler(dbName, configFile);
+		DBHandler dbh = new DBHandler(dbName);
 		
 		PrintWriter out = new PrintWriter(System.out);
 		try {

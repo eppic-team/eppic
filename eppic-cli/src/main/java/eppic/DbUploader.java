@@ -5,13 +5,10 @@ import eppic.db.dao.DaoException;
 import eppic.db.dao.EntryDAO;
 import eppic.db.dao.mongo.EntryDAOMongo;
 import eppic.db.loaders.EntryData;
-import eppic.db.mongoutils.DbPropertiesReader;
 import eppic.model.db.PdbInfoDB;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
-import java.io.IOException;
 import java.util.List;
 
 import eppic.model.db.InterfaceContactsDB;
@@ -34,19 +31,14 @@ public class DbUploader {
     private final EntryDAO entryDao;
 
     /**
-     * @param dbConfigFile the mongo config file, i.e. what was passed in -G
+     * @param dbName the name of the db
+     * @param dbConnectionUri the connection URI of the db, with %s:%s in place of the user and password
      */
-    public DbUploader(File dbConfigFile) throws EppicException {
+    public DbUploader(String dbName, String dbConnectionUri) {
         // -M does not imply -s, and the connection is otherwise only opened on the evol
         // scoring path (ChainEvolContextList.openConnections), so it can still be unset here
         if (MongoSettingsStore.getMongoSettings() == null) {
-            try {
-                DbPropertiesReader reader = new DbPropertiesReader(dbConfigFile);
-                MongoSettingsStore.init(reader.getDbName(), reader.getMongoUri());
-            } catch (IOException e) {
-                throw new EppicException(e, "Could not init db config from file " + dbConfigFile
-                        + ": " + e.getMessage(), true);
-            }
+            MongoSettingsStore.init(dbName, dbConnectionUri);
         }
         // the settings hold a single MongoDatabase for the whole jvm, so all entries of a
         // multi-input run share one client and its connection pool

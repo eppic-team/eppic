@@ -1,13 +1,13 @@
 package eppic.imgs;
 
 import com.mongodb.client.MongoDatabase;
-import eppic.db.mongoutils.DbPropertiesReader;
-import eppic.db.mongoutils.MongoUtils;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.model.db.ImageRenderDB;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 
 import java.io.File;
@@ -31,9 +31,8 @@ public class FindImagesToRender implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(FindImagesToRender.class);
 
-    @Option(names = "-g", required = true, paramLabel = "<file>",
-            description = "The db config file (eppic.app.properties). Mongo credentials from the MONGO_USER and MONGO_PWD env vars")
-    private File dbConfigFile;
+    @Mixin
+    private DbCliParams dbCliParams;
 
     @Option(names = "-o", required = true, paramLabel = "<file>",
             description = "Output file with the entry ids to render, one per line")
@@ -44,9 +43,7 @@ public class FindImagesToRender implements Callable<Integer> {
 
     @Override
     public Integer call() throws Exception {
-        DbPropertiesReader reader = new DbPropertiesReader(dbConfigFile);
-        MongoDatabase mongoDb = MongoUtils.getMongoDatabase(reader.getDbName(), reader.getMongoUri(),
-                MongoUtils.MONGO_USER_ENV_VAR, MongoUtils.MONGO_PASSWORD_ENV_VAR);
+        MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
         ImageRenderStore store = new ImageRenderStore(mongoDb);
         store.ensureIndices();
 

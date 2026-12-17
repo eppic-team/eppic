@@ -6,21 +6,25 @@ import eppic.db.dao.DaoException;
 import eppic.db.dao.EntryDAO;
 import eppic.db.dao.mongo.EntryDAOMongo;
 import eppic.db.mongoutils.ConfigurableMapper;
-import eppic.db.mongoutils.DbPropertiesReader;
+import eppic.db.mongoutils.DbCliParams;
 import eppic.db.mongoutils.MongoUtils;
 import eppic.model.db.AssemblyDB;
 import eppic.model.db.InterfaceContactsDB;
 import eppic.model.db.InterfaceResidueFeaturesDB;
 import eppic.model.db.PdbInfoDB;
-import gnu.getopt.Getopt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Option;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,7 +33,9 @@ import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-public class UploadToDb {
+@Command(name = "UploadToDb", mixinStandardHelpOptions = true,
+		description = "Loads the output files of the EPPIC CLI to the db")
+public class UploadToDb implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(UploadToDb.class);
 
@@ -45,84 +51,53 @@ public class UploadToDb {
 	// optional: files written before the contacts were stored don't have it
 	private static final String INTERFCONTACTS_SER_FILE_SUFFIX = ".interf_contacts.json";
 
-	private static boolean full = false;
-
 	private static final int DEFAULT_BATCH_SIZE = 1000;
-	private static int batchSize = DEFAULT_BATCH_SIZE;
 
 	private static final double MAX_FAILURE_RATE_TOLERATED = 0.10;
 
-	private static File configFile = null;
-	private static File choosefromFile = null;
-	private static int numWorkers = 1;
+	@Option(names = "-d", required = true, paramLabel = "<dir>",
+			description = "Root dir of eppic output files with subdirs as job dirs (user jobs only, no PDB ids jobs)")
+	private File jobDirectoriesRoot;
 
-	private static EntryDAO dao;
+	@Option(names = "-l",
+			description = "If specified, subdirs under root dir (-d) are considered to be in PDB divided layout and leaf dirs must " +
+					"be PDB ids (this affects the behaviour of -d and -f). Default: subdirs under root are taken directly as job " +
+					"dirs (user jobs)")
+	private boolean isDividedLayout;
 
-	public static void main(String[] args) throws ExecutionException, InterruptedException, IOException {
+	@Option(names = "-f", paramLabel = "<file>",
+			description = "File specifying a list of PDB ids indicating subdirs of root directory to take (default: uses all " +
+					"subdirs in the root directory)")
+	private File choosefromFile;
 
-		String help =
-				"Usage: UploadToDB\n" +
-				"  -d <dir>     : root dir of eppic output files with subdirs as job dirs (user jobs only, no PDB ids jobs) \n" +
-				" [-l]          : if specified, subdirs under root dir (-d) are considered to be in PDB divided \n" +
-				"                 layout and leaf dirs must be PDB ids (this affects the behaviour of -d and -f).\n"+
-				"                 Default: subdirs under root are taken directly as job dirs (user jobs) \n"+
-				" [-f <file>]   : file specifying a list of PDB ids indicating subdirs of root \n"+
-				"                 directory to take (default: uses all subdirs in the root directory) \n" +
-				" [-g <file>]   : a configuration file containing the database access parameters, if not provided\n" +
-				"                 the config will be read from file "+ DbPropertiesReader.DEFAULT_CONFIG_FILE_NAME+" in home dir\n" +
-				" [-n <int>]    : number of workers. Default 1. \n"+
-				" [-F]          : whether FULL mode should be used. Otherwise INCREMENTAL mode. FULL is much faster \n" +
-				"                 because it uses Mongo batch insert and avoids lookups. FULL will drop collections and \n" +
-				"                 recreate them to ensure idempotency of process\n" +
-				" [-b <int>]    : batch size for -F mode. Default is " +DEFAULT_BATCH_SIZE+".\n";
+	@Option(names = "-n", defaultValue = "1", paramLabel = "<int>",
+			description = "Number of workers. Default: ${DEFAULT-VALUE}")
+	private int numWorkers;
 
+	@Option(names = "-F",
+			description = "Use FULL mode, otherwise INCREMENTAL mode. FULL is much faster because it uses Mongo batch insert and " +
+					"avoids lookups. FULL will drop collections and recreate them to ensure idempotency of process")
+	private boolean full;
 
-		boolean isDividedLayout = false;
+	@Option(names = "-b", defaultValue = "" + DEFAULT_BATCH_SIZE, paramLabel = "<int>",
+			description = "Batch size for -F mode. Default: ${DEFAULT-VALUE}")
+	private int batchSize;
 
-		File jobDirectoriesRoot = null;
+	@Mixin
+	private DbCliParams dbCliParams;
 
-		Getopt g = new Getopt("UploadToDB", args, "d:lf:g:n:Fb:h?");
-		int c;
-		while ((c = g.getopt()) != -1) {
-			switch(c){
-			case 'd':
-				jobDirectoriesRoot = new File(g.getOptarg());
-				break;
-			case 'l':
-				isDividedLayout = true;
-				break;
-			case 'f':
-				choosefromFile = new File(g.getOptarg());
-				break;
-			case 'g':
-				configFile = new File(g.getOptarg());
-				break;
-			case 'n':
-				numWorkers = Integer.parseInt(g.getOptarg());
-				break;
-			case 'F':
-				full = true;
-				break;
-			case 'b':
-				batchSize = Integer.parseInt(g.getOptarg());
-				break;
-			case 'h':
-				System.out.println(help);
-				System.exit(0);
-				break;
-			case '?':
-				System.err.println(help);
-				System.exit(1);
-				break; // getopt() already printed an error
-			}
+	private EntryDAO dao;
+
+	public static void main(String[] args) {
+		System.exit(new CommandLine(new UploadToDb()).execute(args));
+	}
+
+	@Override
+	public Integer call() throws ExecutionException, InterruptedException {
+
+		if (!jobDirectoriesRoot.isDirectory()) {
+			throw new CommandLine.ParameterException(new CommandLine(this), "The root dir " + jobDirectoriesRoot + " (-d) is not a directory");
 		}
-
-		if (jobDirectoriesRoot == null || ! jobDirectoriesRoot.isDirectory() ){
-			System.err.println("\n\nHey Jim, Output Directory not specified correctly! \n");
-			System.err.println(help);
-			System.exit(1);
-		}
-
 
 		// Get the Directories to be processed
 		List<File> jobsDirectories = new ArrayList<>();
@@ -146,17 +121,8 @@ public class UploadToDb {
 
 		logger.info("Will use " + numWorkers + " workers");
 
-		DbPropertiesReader propsReader = new DbPropertiesReader(configFile);
-		String connUri = propsReader.getMongoUri();
-
-		String dbName;
-		if (isDividedLayout)
-			dbName = propsReader.getDbName();
-		else
-			dbName = propsReader.getDbNameUserJobs();
-
-		logger.info("Will use db name {}", dbName);
-		MongoDatabase mongoDb = MongoUtils.getMongoDatabase(dbName, connUri, MongoUtils.MONGO_USER_ENV_VAR, MongoUtils.MONGO_PASSWORD_ENV_VAR);
+		logger.info("Will use db name {}", dbCliParams.getDbName());
+		MongoDatabase mongoDb = dbCliParams.getMongoDatabase();
 
 		dao = new EntryDAOMongo(mongoDb);
 
@@ -229,9 +195,10 @@ public class UploadToDb {
 		double maxFailuresTolerated = jobDirs.size() * MAX_FAILURE_RATE_TOLERATED;
 		if (allStats.pdbsWithWarnings.size() > maxFailuresTolerated) {
             logger.error("Total of {} failures, more than {} failures. Something must be wrong!", allStats.pdbsWithWarnings.size(), maxFailuresTolerated);
-			System.exit(1);
+			return 1;
 		}
 
+		return 0;
 	}
 
 	public static EntryData readSerializedFile(File serializedFile) {
@@ -316,7 +283,7 @@ public class UploadToDb {
 		return pdbCodes;
 	}
 
-	private static List<JobDir> listSerializedFiles(List<File> dirs, boolean isDividedLayout) {
+	private List<JobDir> listSerializedFiles(List<File> dirs, boolean isDividedLayout) {
 
 		List<JobDir> serializedFiles = new ArrayList<>();
 		for (File dir : dirs) {
@@ -375,7 +342,7 @@ public class UploadToDb {
 		return serializedFiles;
 	}
 
-	private static Stats loadSet(JobDir[] jobsDirectories) {
+	private Stats loadSet(JobDir[] jobsDirectories) {
 
 		Stats stats = new Stats();
 
@@ -422,7 +389,7 @@ public class UploadToDb {
 	 * @param jobId
 	 * @return
 	 */
-	private static void persistOne(Stats stats, JobDir jobDirectory, String jobId) {
+	private void persistOne(Stats stats, JobDir jobDirectory, String jobId) {
 		if(jobDirectory.serializedFile !=null) {
 
 			EntryData entryData = readSerializedFile(jobDirectory.serializedFile);
@@ -450,7 +417,7 @@ public class UploadToDb {
 		}
 	}
 
-	private static void persistBatch(Stats stats, List<JobDir> jobDirs, int endIndexOfBatch) {
+	private void persistBatch(Stats stats, List<JobDir> jobDirs, int endIndexOfBatch) {
 		logger.info("Processing batch with end index {} (size {})", endIndexOfBatch, jobDirs.size());
 		// The entries are inserted in sub-batches, so that not all the data of the batch are in
 		// memory at once: the interface residue features are most of the data of an entry

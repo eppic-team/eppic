@@ -9,7 +9,6 @@ import java.util.TreeMap;
 import eppic.db.dao.DaoException;
 import eppic.db.dao.UniProtMetadataDAO;
 import eppic.db.dao.mongo.UniProtMetadataDAOMongo;
-import eppic.db.mongoutils.DbPropertiesReader;
 import eppic.model.db.UniProtMetadataDB;
 import org.biojava.nbio.structure.EntityInfo;
 import org.biojava.nbio.structure.EntityType;
@@ -427,19 +426,13 @@ public class ChainEvolContextList implements Serializable {
 		return dol;
 	}
 	
-	public void openConnections(EppicParams params) throws EppicException {
+	public void openConnections(EppicParams params) {
 		if (useLocalUniprot) {
 			// init db connection so that querying cache works in chainEvCont.blastForHomologs(params)
 			// and so that uniprot data can be retrieved in retrieveQueryData and retrieveHomologsData
-			try {
-				if (MongoSettingsStore.getMongoSettings() == null) {
-					LOGGER.info("Initialising db connection for sequence search data and uniprot data.");
-					DbPropertiesReader reader = new DbPropertiesReader(params.getDbConfigFile());
-					MongoSettingsStore.init(reader.getDbName(), reader.getMongoUri());
-				}
-
-			} catch (IOException e) {
-				throw new EppicException(e, "Could not init db config from file " + params.getDbConfigFile() + ": " +e.getMessage(), true);
+			if (MongoSettingsStore.getMongoSettings() == null) {
+				LOGGER.info("Initialising db connection for sequence search data and uniprot data.");
+				MongoSettingsStore.init(params.getDbName(), params.getDbConnectionUri());
 			}
 		} else {
 			this.uniProtConnection = new UniProtConnection();

@@ -8,81 +8,57 @@ import eppic.db.dao.PDBInfoDAO;
 import eppic.db.dao.mongo.BlobsDAOMongo;
 import eppic.db.dao.mongo.EntryDAOMongo;
 import eppic.db.dao.mongo.PDBInfoDAOMongo;
-import eppic.db.mongoutils.DbPropertiesReader;
 import eppic.db.mongoutils.MongoUtils;
 import eppic.model.db.BlobDB;
 import eppic.model.db.PdbInfoDB;
-import gnu.getopt.Getopt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import java.io.File;
-import java.io.IOException;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Option;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.Callable;
 
 
-public class RemoveUserJobs {
+@Command(name = "RemoveUserJobs", mixinStandardHelpOptions = true,
+		description = "Removes old user jobs from the user jobs db")
+public class RemoveUserJobs implements Callable<Integer> {
 
     private static final Logger logger = LoggerFactory.getLogger(RemoveUserJobs.class);
 
-	private static File configFile = null;
+	@Option(names = "-d", required = true, paramLabel = "<int>",
+			description = "Delete jobs older than this many days")
+	private int numDays;
 
-	private static PDBInfoDAO dao;
-	private static EntryDAO entryDao;
-	private static BlobsDao blobsDao;
+	// not the options of DbCliParams: this tool deletes data, and from a db other than the one of all other tools
+	@Option(names = "--userjobs-db-connection-uri", required = true, paramLabel = "<uri>",
+			description = "Connection URI of the user jobs MongoDB, with %%s:%%s in place of the user and password. They are filled in " +
+					"from the env variables " + MongoUtils.MONGO_USERJOBS_USER_ENV_VAR + " and " + MongoUtils.MONGO_USERJOBS_PASSWORD_ENV_VAR)
+	private String connUri;
 
-	public static void main(String[] args) throws IOException, DaoException {
+	@Option(names = "--userjobs-db-name", required = true, paramLabel = "<string>",
+			description = "Name of the user jobs database")
+	private String dbName;
 
-		String help =
-				"Usage: UploadToDB\n" +
-				" -d <int>      : delete jobs older than this many days\n" +
-				" [-g <file>]   : a configuration file containing the database access parameters, if not provided\n" +
-				"                 the config will be read from file "+ DbPropertiesReader.DEFAULT_CONFIG_FILE_NAME+" in home dir\n";
-		Getopt g = new Getopt("UploadToDB", args, "d:g:h?");
-		int c;
-
-		int numDays = -1;
-
-		while ((c = g.getopt()) != -1) {
-			switch(c){
-			case 'd':
-				numDays = Integer.parseInt(g.getOptarg());
-				break;
-			case 'g':
-				configFile = new File(g.getOptarg());
-				break;
-			case 'h':
-				System.out.println(help);
-				System.exit(0);
-				break;
-			case '?':
-				System.err.println(help);
-				System.exit(1);
-				break; // getopt() already printed an error
-			}
-		}
+	@Override
+	public Integer call() throws DaoException {
 
 		if (numDays<0) {
-			System.err.println("Number of days must be provided with -d");
-			System.exit(1);
+			throw new CommandLine.ParameterException(new CommandLine(this), "The number of days (-d) must not be negative");
 		}
 
 		LocalDate keepFromHere = LocalDate.now().minusDays(numDays);
 
-		DbPropertiesReader propsReader = new DbPropertiesReader(configFile);
-		String connUri = propsReader.getMongoUriUserJobs();
-		String dbName = propsReader.getDbNameUserJobs();
-
 		logger.info("Will use db name {}", dbName);
 		MongoDatabase mongoDb = MongoUtils.getMongoDatabase(dbName, connUri, MongoUtils.MONGO_USERJOBS_USER_ENV_VAR, MongoUtils.MONGO_USERJOBS_PASSWORD_ENV_VAR);
 
-		dao = new PDBInfoDAOMongo(mongoDb);
-		entryDao = new EntryDAOMongo(mongoDb);
-		blobsDao = new BlobsDAOMongo(mongoDb);
+		PDBInfoDAO dao = new PDBInfoDAOMongo(mongoDb);
+		EntryDAO entryDao = new EntryDAOMongo(mongoDb);
+		BlobsDao blobsDao = new BlobsDAOMongo(mongoDb);
 
 		// 1st: double check that indices for blobs exist. If not, create them
 		boolean indicesFound = MongoUtils.hasExpectedIndices(mongoDb, BlobDB.class);
@@ -103,7 +79,7 @@ public class RemoveUserJobs {
 
 		if (list.isEmpty()) {
 			logger.info("No user jobs. Will exit now.");
-			System.exit(0);
+			return 0;
 		}
 
 		long countAllBlobs = blobsDao.countAll();
@@ -128,6 +104,11 @@ public class RemoveUserJobs {
 		long countAllPdbInfos = list.size() - idsToRemove.size();
 		countAllBlobs = blobsDao.countAll();
 		logger.info("There are {} user jobs remaining in db, with {} blobs", countAllPdbInfos, countAllBlobs);
+		return 0;
+	}
+
+	public static void main(String[] args) {
+		System.exit(new CommandLine(new RemoveUserJobs()).execute(args));
 	}
 
 }
