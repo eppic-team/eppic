@@ -48,6 +48,7 @@ public class EppicParams {
 	
 	private static final Pattern   PDBCODE_PATTERN = Pattern.compile("^\\d\\w\\w\\w$");
 	public static final String     CONFIG_FILE_NAME = ".eppic.conf";
+	public static final String     CIF_REPOSITORY_TEMPLATE_URL_PROPERTY = "CIF_REPOSITORY_TEMPLATE_URL";
 	
 	public static final String	   FINISHED_FILE_NAME = "finished";
 	
@@ -800,7 +801,10 @@ public class EppicParams {
 				fetchBehavior = DEF_FETCH_BEHAVIOR;
 			}
 
-			cifRepositoryTemplateUrl = p.getProperty("CIF_REPOSITORY_TEMPLATE_URL");
+			// the command line option takes precedence
+			if (cifRepositoryTemplateUrl == null) {
+				cifRepositoryTemplateUrl = p.getProperty(CIF_REPOSITORY_TEMPLATE_URL_PROPERTY);
+			}
 			
 			siftsFile       = p.getProperty("SIFTS_FILE", DEF_SIFTS_FILE);
 			useSifts        = Boolean.parseBoolean(p.getProperty("USE_SIFTS", Boolean.valueOf(DEF_USE_SIFTS).toString()));
@@ -860,6 +864,10 @@ public class EppicParams {
 
 	public String getCifRepositoryTemplateUrl() {
 		return cifRepositoryTemplateUrl;
+	}
+
+	public void setCifRepositoryTemplateUrl(String cifRepositoryTemplateUrl) {
+		this.cifRepositoryTemplateUrl = cifRepositoryTemplateUrl;
 	}
 	
 	public String getSiftsFile() {

@@ -219,6 +219,16 @@ public class CommonCliParams {
     private File configFile;
 
     @Option(
+            names = "--cif-repository-template-url",
+            paramLabel = "<url>",
+            description = "URL of the gzipped mmCIF files in the repository to read entries from when the input (-i) is a PDB code, " +
+                    "with {id} and (optionally) {middle} as placeholders for the lower case PDB id and its 2-letter hash, " +
+                    "e.g. http://myserver.org/divided/{middle}/{id}.cif.gz. Overrides " + EppicParams.CIF_REPOSITORY_TEMPLATE_URL_PROPERTY +
+                    " in the config file. If neither is given, the standard PDB repository is used."
+    )
+    private String cifRepositoryTemplateUrl;
+
+    @Option(
             names = "--db-connection-uri",
             paramLabel = "<uri>",
             description = "Connection URI of the MongoDB for sequence search cache, local UniProt info (-U) and results upload (-M), " +
@@ -259,6 +269,11 @@ public class CommonCliParams {
 
         if (configFile!=null && !configFile.exists()) {
             throw new EppicException(null, "Specified config file "+configFile+" doesn't exist",true);
+        }
+
+        if (cifRepositoryTemplateUrl != null && !cifRepositoryTemplateUrl.contains("{id}")) {
+            throw new EppicException(null, "The URL given in --cif-repository-template-url must contain the {id} placeholder: '" +
+                    cifRepositoryTemplateUrl + "'", true);
         }
 
         if ((dbConnectionUri == null) != (dbName == null)) {
@@ -327,6 +342,7 @@ public class CommonCliParams {
         eppicParams.setTempCoordFilesDir(tempCoordFilesDir);
 
         eppicParams.setConfigFile(configFile);
+        eppicParams.setCifRepositoryTemplateUrl(cifRepositoryTemplateUrl);
         eppicParams.setDbConnectionUri(dbConnectionUri);
         eppicParams.setDbName(dbName);
 
