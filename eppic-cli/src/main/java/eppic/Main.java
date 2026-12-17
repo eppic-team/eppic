@@ -278,7 +278,7 @@ public class Main {
 		modelAdaptor.setParams(params);
 		modelAdaptor.setPdbMetadata(pdb);
 
-		if (!params.isInputAFile() && params.getCifRepositoryTemplateUrl()!=null && params.isGenerateModelSerializedFile()) {
+		if (!params.isInputAFile() && params.getCifRepositoryTemplateUrl()!=null && params.isModelTheOutput()) {
 			// Only for weekly update pipeline: use mod date from URL. Because the holdings json file has literally the actual file timestamps. Which not always coincide
 			// with the last mod date written in mmCIF. So if we don't use the actual timestamps for the db then the incremental update logic would be wrong
 			modelAdaptor.setPdbModDate(modDate);
