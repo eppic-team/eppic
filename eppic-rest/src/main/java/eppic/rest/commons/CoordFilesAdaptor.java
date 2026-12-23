@@ -2,6 +2,7 @@ package eppic.rest.commons;
 
 import eppic.commons.sequence.AAAlphabet;
 import eppic.commons.util.FileTypeGuesser;
+import eppic.commons.util.NcsChainNames;
 import eppic.model.db.AssemblyDB;
 import eppic.model.db.ChainClusterDB;
 import eppic.model.db.GraphNodeDB;
@@ -36,8 +37,8 @@ import java.io.InputStream;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -50,11 +51,6 @@ import java.util.zip.GZIPInputStream;
 public class CoordFilesAdaptor {
 
     private static final Logger logger = LoggerFactory.getLogger(CoordFilesAdaptor.class);
-
-    /**
-     * Regex to capture the actual chainName out of a chain name for an entry with NCS ops
-     */
-    public static final Pattern ncsOpsChainNameRegex = Pattern.compile("([A-Za-z]+)(\\d+n)");
 
     /**
      * Given an input file with coordinates of an AU in mmCIF format produces
@@ -94,6 +90,8 @@ public class CoordFilesAdaptor {
 
         List<AbstractCifFileSupplier.WrappedAtom> wrappedAtoms = new ArrayList<>();
 
+        Set<String> auChainNames = getPolyChainNames(s);
+
         for (GraphNodeDB node : pdbInfoDB.getAssemblyById(assemblyId).getGraphNodes()) {
 
             if (!node.isIn3dStructure())
@@ -101,7 +99,7 @@ public class CoordFilesAdaptor {
 
             String chainName = node.getLabel().split("_")[0];
             String opId = node.getLabel().split("_")[1];
-            String chainNameOrig = fixChainNameForNcsEntry(chainName);
+            String chainNameOrig = NcsChainNames.getOriginalChainName(chainName, auChainNames);
 
             Chain c = (Chain) s.getPolyChainByPDB(chainNameOrig).clone();
             List<Chain> nonPolyChains = new ArrayList<>();
@@ -191,8 +189,9 @@ public class CoordFilesAdaptor {
 
         String chainName1 = interfaceDB.getChain1();
         String chainName2 = interfaceDB.getChain2();
-        String chainNameOrig1 = fixChainNameForNcsEntry(chainName1);
-        String chainNameOrig2 = fixChainNameForNcsEntry(chainName2);
+        Set<String> auChainNames = getPolyChainNames(s);
+        String chainNameOrig1 = NcsChainNames.getOriginalChainName(chainName1, auChainNames);
+        String chainNameOrig2 = NcsChainNames.getOriginalChainName(chainName2, auChainNames);
 
         Chain c1 = s.getPolyChainByPDB(chainNameOrig1);
         Chain c2 = (Chain) s.getPolyChainByPDB(chainNameOrig2).clone();
@@ -383,12 +382,10 @@ public class CoordFilesAdaptor {
         // TODO set atom ids to be unique throughout (problem for sym mates)
 
         // for NCS case (mostly viral capsids) we get the possible ncs suffix in chainName so that we can also add it to the chainId
+        // (c still has the original chain name)
         String chainIdWithNcsOpsSuffix = c.getId();
-        if (chainName.length()>2 && chainName.endsWith("n")) {
-            Matcher m = ncsOpsChainNameRegex.matcher(chainName);
-            if (m.matches()) {
-                chainIdWithNcsOpsSuffix = c.getId() + m.group(2);
-            }
+        if (!chainName.equals(c.getName()) && chainName.startsWith(c.getName())) {
+            chainIdWithNcsOpsSuffix = c.getId() + chainName.substring(c.getName().length());
         }
 
         for (Group g : c.getAtomGroups()) {
@@ -423,24 +420,8 @@ public class CoordFilesAdaptor {
         return null;
     }
 
-    /**
-     * Entries with NCS ops are assigned by biojava an artificial chain name ending with "n" and
-     * with an NCS operator identifier, e.g. C5n. This reverses the name to the original
-     * chain name.
-     * @param chainName the chain name
-     * @return the original chain name if chain name contains "n" as last char or the same as input if it's
-     * a standard chain name
-     */
-    private String fixChainNameForNcsEntry(String chainName) {
-
-        if (chainName.length()>2 && chainName.endsWith("n")) {
-            Matcher m = ncsOpsChainNameRegex.matcher(chainName);
-            if (m.matches()) {
-                return m.group(1);
-            }
-        }
-
-        return chainName;
+    private static Set<String> getPolyChainNames(Structure s) {
+        return s.getPolyChains().stream().map(Chain::getName).collect(Collectors.toSet());
     }
 
     private Matrix4d findNcsOp(List<GraphNodeDB> graphNodes, String chainName) {

@@ -2,6 +2,7 @@ package eppic.imgs;
 
 import eppic.EppicParams;
 import eppic.MolViewersHelper;
+import eppic.commons.util.NcsChainNames;
 import eppic.model.db.AssemblyDB;
 import eppic.model.db.GraphEdgeDB;
 import eppic.model.db.GraphNodeDB;
@@ -20,8 +21,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * What the thumbnails of one entry are made of, built from the db data only: for every interface and every
@@ -55,15 +54,6 @@ public class ThumbnailSpec {
     public static final String INTERFACE_TYPE = "interface";
     public static final String ASSEMBLY_TYPE = "assembly";
     public static final String DIAGRAM_TYPE = "diagram";
-
-    /**
-     * The end of the NCS chain names given by biojava, e.g. C5n: original chain name C, NCS operator 5
-     */
-    private static final Pattern NCS_SUFFIX_REGEX = Pattern.compile("\\d+n");
-    /**
-     * An NCS chain name whose original chain name has letters only, so that where it ends is clear
-     */
-    private static final Pattern NCS_CHAIN_NAME_REGEX = Pattern.compile("([A-Za-z]+)(\\d+n)");
 
     private static final int UNIT_CELL_ASSEMBLY_ID = 0;
 
@@ -217,8 +207,8 @@ public class ThumbnailSpec {
         }
 
         List<ChainCopy> copies = List.of(
-                new ChainCopy(fixChainNameForNcsEntry(chain1, auChainNames), chain1, MolViewersHelper.getHexChainColor(chain1, false), toArray(ncsOp1)),
-                new ChainCopy(fixChainNameForNcsEntry(chain2, auChainNames), chainName2, MolViewersHelper.getHexChainColor(chainName2, false), toArray(op2)));
+                new ChainCopy(NcsChainNames.getOriginalChainName(chain1, auChainNames), chain1, MolViewersHelper.getHexChainColor(chain1, false), toArray(ncsOp1)),
+                new ChainCopy(NcsChainNames.getOriginalChainName(chain2, auChainNames), chainName2, MolViewersHelper.getHexChainColor(chainName2, false), toArray(op2)));
 
         String fileName = getPngFileName(baseName, EppicParams.INTERFACES_COORD_FILES_SUFFIX, interf.getInterfaceId());
         return new Image(INTERFACE_TYPE, interf.getInterfaceId(), fileName, copies);
@@ -232,7 +222,7 @@ public class ThumbnailSpec {
             }
             String label = node.getLabel();
             String chain = label.split("_")[0];
-            copies.add(new ChainCopy(fixChainNameForNcsEntry(chain, auChainNames), label, MolViewersHelper.getHexChainColor(label, false), toArray(getMatrix(node))));
+            copies.add(new ChainCopy(NcsChainNames.getOriginalChainName(chain, auChainNames), label, MolViewersHelper.getHexChainColor(label, false), toArray(getMatrix(node))));
         }
         String fileName = getPngFileName(baseName, EppicParams.ASSEMBLIES_COORD_FILES_SUFFIX, assembly.getId());
         return new Image(ASSEMBLY_TYPE, assembly.getId(), fileName, copies);
@@ -290,34 +280,6 @@ public class ThumbnailSpec {
             }
         }
         return names;
-    }
-
-    /**
-     * The original chain name of an NCS copy (e.g. C for C5n), or the given name if it isn't one.
-     * Chain names can have digits, as in many virus capsids: 312n is either chain 3 with operator 12 or chain 31 with
-     * operator 2, so the names of the asymmetric unit chains are needed to tell.
-     * @param chainName the chain name
-     * @param auChainNames the names of the chains in the asymmetric unit, empty if not an NCS entry
-     * @throws IllegalArgumentException if more than one asymmetric unit chain fits
-     */
-    static String fixChainNameForNcsEntry(String chainName, Set<String> auChainNames) {
-        if (chainName.length() > 2 && chainName.endsWith("n") && !auChainNames.contains(chainName)) {
-            List<String> originals = auChainNames.stream()
-                    .filter(name -> chainName.startsWith(name)
-                            && NCS_SUFFIX_REGEX.matcher(chainName.substring(name.length())).matches())
-                    .sorted().toList();
-            if (originals.size() > 1) {
-                throw new IllegalArgumentException("NCS chain name " + chainName + " is ambiguous, it could be a copy of any of chains " + originals);
-            }
-            if (originals.size() == 1) {
-                return originals.get(0);
-            }
-            Matcher m = NCS_CHAIN_NAME_REGEX.matcher(chainName);
-            if (m.matches()) {
-                return m.group(1);
-            }
-        }
-        return chainName;
     }
 
     /**

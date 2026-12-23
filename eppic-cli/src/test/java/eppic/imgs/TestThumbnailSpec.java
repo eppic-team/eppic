@@ -11,13 +11,11 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 
@@ -136,21 +134,6 @@ public class TestThumbnailSpec {
         ThumbnailSpec.Image a1 = spec.getImages().get(1);
         assertEquals("C", a1.copies().get(1).source());
         assertEquals("C5n_0", a1.copies().get(1).chain());
-    }
-
-    @Test
-    public void testFixChainNameForNcsEntry() {
-        assertEquals("C", ThumbnailSpec.fixChainNameForNcsEntry("C5n", Set.of("C")));
-        assertEquals("AB", ThumbnailSpec.fixChainNameForNcsEntry("AB12n", Set.of()));
-        assertEquals("A", ThumbnailSpec.fixChainNameForNcsEntry("A", Set.of("A")));
-        assertEquals("An", ThumbnailSpec.fixChainNameForNcsEntry("An", Set.of("An")));
-        // digits in the chain names, as in many virus capsids
-        Set<String> capsid = Set.of("1", "2", "3", "4");
-        assertEquals("1", ThumbnailSpec.fixChainNameForNcsEntry("11n", capsid));
-        assertEquals("3", ThumbnailSpec.fixChainNameForNcsEntry("312n", capsid));
-        assertEquals("31", ThumbnailSpec.fixChainNameForNcsEntry("312n", Set.of("31", "32")));
-        assertEquals("1", ThumbnailSpec.fixChainNameForNcsEntry("1", capsid));
-        assertThrows(IllegalArgumentException.class, () -> ThumbnailSpec.fixChainNameForNcsEntry("312n", Set.of("3", "31")));
     }
 
     @Test
