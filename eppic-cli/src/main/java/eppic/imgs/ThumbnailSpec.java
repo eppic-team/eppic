@@ -15,9 +15,11 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -55,7 +57,11 @@ public class ThumbnailSpec {
     public static final String DIAGRAM_TYPE = "diagram";
 
     /**
-     * The NCS chain names given by biojava, e.g. C5n: original chain name C, NCS operator 5
+     * The end of the NCS chain names given by biojava, e.g. C5n: original chain name C, NCS operator 5
+     */
+    private static final Pattern NCS_SUFFIX_REGEX = Pattern.compile("\\d+n");
+    /**
+     * An NCS chain name whose original chain name has letters only, so that where it ends is clear
      */
     private static final Pattern NCS_CHAIN_NAME_REGEX = Pattern.compile("([A-Za-z]+)(\\d+n)");
 
@@ -160,10 +166,12 @@ public class ThumbnailSpec {
             throw new IllegalArgumentException("Entry " + pdbInfo.getEntryId() + " has NCS operators but no unit cell assembly to take them from");
         }
 
+        Set<String> auChainNames = getAsymmetricUnitChainNames(unitCellAssembly);
+
         if (pdbInfo.getInterfaces() != null) {
             CrystalCell cell = getCell(pdbInfo);
             for (InterfaceDB interf : pdbInfo.getInterfaces()) {
-                images.add(getInterfaceImage(baseName, interf, cell, unitCellAssembly));
+                images.add(getInterfaceImage(baseName, interf, cell, unitCellAssembly, auChainNames));
             }
         }
 
@@ -174,7 +182,7 @@ public class ThumbnailSpec {
                 if (!assembly.isTopologicallyValid() || assembly.isUnitCellAssembly()) {
                     continue;
                 }
-                images.add(getAssemblyImage(baseName, assembly));
+                images.add(getAssemblyImage(baseName, assembly, auChainNames));
                 diagrams.add(getDiagram(baseName, assembly));
             }
         }
@@ -182,7 +190,7 @@ public class ThumbnailSpec {
         return new ThumbnailSpec(pdbInfo.getEntryId(), images, diagrams);
     }
 
-    private static Image getInterfaceImage(String baseName, InterfaceDB interf, CrystalCell cell, AssemblyDB unitCellAssembly) {
+    private static Image getInterfaceImage(String baseName, InterfaceDB interf, CrystalCell cell, AssemblyDB unitCellAssembly, Set<String> auChainNames) {
         String chain1 = interf.getChain1();
         String chain2 = interf.getChain2();
         // as in StructureInterface.toMMCIF() and PymolRunner.queueInterfacePng()
@@ -209,14 +217,14 @@ public class ThumbnailSpec {
         }
 
         List<ChainCopy> copies = List.of(
-                new ChainCopy(fixChainNameForNcsEntry(chain1), chain1, MolViewersHelper.getHexChainColor(chain1, false), toArray(ncsOp1)),
-                new ChainCopy(fixChainNameForNcsEntry(chain2), chainName2, MolViewersHelper.getHexChainColor(chainName2, false), toArray(op2)));
+                new ChainCopy(fixChainNameForNcsEntry(chain1, auChainNames), chain1, MolViewersHelper.getHexChainColor(chain1, false), toArray(ncsOp1)),
+                new ChainCopy(fixChainNameForNcsEntry(chain2, auChainNames), chainName2, MolViewersHelper.getHexChainColor(chainName2, false), toArray(op2)));
 
         String fileName = getPngFileName(baseName, EppicParams.INTERFACES_COORD_FILES_SUFFIX, interf.getInterfaceId());
         return new Image(INTERFACE_TYPE, interf.getInterfaceId(), fileName, copies);
     }
 
-    private static Image getAssemblyImage(String baseName, AssemblyDB assembly) {
+    private static Image getAssemblyImage(String baseName, AssemblyDB assembly, Set<String> auChainNames) {
         List<ChainCopy> copies = new ArrayList<>();
         for (GraphNodeDB node : assembly.getGraphNodes()) {
             if (!node.isIn3dStructure()) {
@@ -224,7 +232,7 @@ public class ThumbnailSpec {
             }
             String label = node.getLabel();
             String chain = label.split("_")[0];
-            copies.add(new ChainCopy(fixChainNameForNcsEntry(chain), label, MolViewersHelper.getHexChainColor(label, false), toArray(getMatrix(node))));
+            copies.add(new ChainCopy(fixChainNameForNcsEntry(chain, auChainNames), label, MolViewersHelper.getHexChainColor(label, false), toArray(getMatrix(node))));
         }
         String fileName = getPngFileName(baseName, EppicParams.ASSEMBLIES_COORD_FILES_SUFFIX, assembly.getId());
         return new Image(ASSEMBLY_TYPE, assembly.getId(), fileName, copies);
@@ -268,10 +276,42 @@ public class ThumbnailSpec {
     }
 
     /**
-     * The original chain name of an NCS copy (e.g. C for C5n), or the given name if it isn't one
+     * The names of the chains in the deposited asymmetric unit of an NCS entry: those with operator 0 in the unit
+     * cell assembly that aren't named like NCS copies. Empty if there's no unit cell assembly.
      */
-    static String fixChainNameForNcsEntry(String chainName) {
-        if (chainName.length() > 2 && chainName.endsWith("n")) {
+    private static Set<String> getAsymmetricUnitChainNames(AssemblyDB unitCellAssembly) {
+        Set<String> names = new HashSet<>();
+        if (unitCellAssembly != null) {
+            for (GraphNodeDB node : unitCellAssembly.getGraphNodes()) {
+                String[] tokens = node.getLabel().split("_");
+                if (tokens.length == 2 && tokens[1].equals("0") && !tokens[0].matches(".+\\d+n")) {
+                    names.add(tokens[0]);
+                }
+            }
+        }
+        return names;
+    }
+
+    /**
+     * The original chain name of an NCS copy (e.g. C for C5n), or the given name if it isn't one.
+     * Chain names can have digits, as in many virus capsids: 312n is either chain 3 with operator 12 or chain 31 with
+     * operator 2, so the names of the asymmetric unit chains are needed to tell.
+     * @param chainName the chain name
+     * @param auChainNames the names of the chains in the asymmetric unit, empty if not an NCS entry
+     * @throws IllegalArgumentException if more than one asymmetric unit chain fits
+     */
+    static String fixChainNameForNcsEntry(String chainName, Set<String> auChainNames) {
+        if (chainName.length() > 2 && chainName.endsWith("n") && !auChainNames.contains(chainName)) {
+            List<String> originals = auChainNames.stream()
+                    .filter(name -> chainName.startsWith(name)
+                            && NCS_SUFFIX_REGEX.matcher(chainName.substring(name.length())).matches())
+                    .sorted().toList();
+            if (originals.size() > 1) {
+                throw new IllegalArgumentException("NCS chain name " + chainName + " is ambiguous, it could be a copy of any of chains " + originals);
+            }
+            if (originals.size() == 1) {
+                return originals.get(0);
+            }
             Matcher m = NCS_CHAIN_NAME_REGEX.matcher(chainName);
             if (m.matches()) {
                 return m.group(1);

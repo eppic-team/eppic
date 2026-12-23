@@ -11,11 +11,13 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 
@@ -138,10 +140,40 @@ public class TestThumbnailSpec {
 
     @Test
     public void testFixChainNameForNcsEntry() {
-        assertEquals("C", ThumbnailSpec.fixChainNameForNcsEntry("C5n"));
-        assertEquals("AB", ThumbnailSpec.fixChainNameForNcsEntry("AB12n"));
-        assertEquals("A", ThumbnailSpec.fixChainNameForNcsEntry("A"));
-        assertEquals("An", ThumbnailSpec.fixChainNameForNcsEntry("An"));
+        assertEquals("C", ThumbnailSpec.fixChainNameForNcsEntry("C5n", Set.of("C")));
+        assertEquals("AB", ThumbnailSpec.fixChainNameForNcsEntry("AB12n", Set.of()));
+        assertEquals("A", ThumbnailSpec.fixChainNameForNcsEntry("A", Set.of("A")));
+        assertEquals("An", ThumbnailSpec.fixChainNameForNcsEntry("An", Set.of("An")));
+        // digits in the chain names, as in many virus capsids
+        Set<String> capsid = Set.of("1", "2", "3", "4");
+        assertEquals("1", ThumbnailSpec.fixChainNameForNcsEntry("11n", capsid));
+        assertEquals("3", ThumbnailSpec.fixChainNameForNcsEntry("312n", capsid));
+        assertEquals("31", ThumbnailSpec.fixChainNameForNcsEntry("312n", Set.of("31", "32")));
+        assertEquals("1", ThumbnailSpec.fixChainNameForNcsEntry("1", capsid));
+        assertThrows(IllegalArgumentException.class, () -> ThumbnailSpec.fixChainNameForNcsEntry("312n", Set.of("3", "31")));
+    }
+
+    @Test
+    public void testNcsNumericChains() {
+        PdbInfoDB p = entry(true,
+                List.of(interf(1, "31n", "1", "X,Y,Z", 0)),
+                List.of(assembly(0, false, true,
+                                node("1_0", true, translation(0, 0, 0)),
+                                node("3_0", true, translation(0, 0, 0)),
+                                node("31n_0", true, translation(10, 0, 0)),
+                                node("31n_1", true, translation(20, 0, 0))),
+                        assembly(1, true, false,
+                                node("1_0", true, translation(0, 0, 0)),
+                                node("31n_1", true, translation(20, 0, 0)))));
+
+        List<ThumbnailSpec.Image> images = ThumbnailSpec.fromPdbInfo(p).getImages();
+        ThumbnailSpec.ChainCopy c1 = images.get(0).copies().get(0);
+        assertEquals("3", c1.source());
+        assertEquals("31n", c1.chain());
+        assertArrayEquals(translation(10, 0, 0), c1.matrix(), DELTA);
+        assertEquals("1", images.get(0).copies().get(1).source());
+        assertEquals("3", images.get(1).copies().get(1).source());
+        assertEquals("31n_1", images.get(1).copies().get(1).chain());
     }
 
     @Test

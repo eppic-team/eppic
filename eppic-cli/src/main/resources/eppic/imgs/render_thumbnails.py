@@ -41,6 +41,31 @@ def palette_png(path):
     ).save(path, optimize=True)
 
 
+def keep_first_altloc():
+    """Removes all alternate locations but the first of each residue.
+
+    Not simply "not alt ''+A": some residues, or whole chains, only have other ones (e.g. B or C). And in some
+    BinaryCIF files with no alternate locations the column is written as integers, which PyMOL reads as alt 0
+    for the whole structure.
+    """
+    alts = {}
+    cmd.iterate(
+        f"{AU} and not alt ''",
+        "alts.setdefault((segi, chain, resi), set()).add(alt)",
+        space={"alts": alts},
+    )
+    if not alts:
+        return
+    first = {residue: min(a) for residue, a in alts.items()}
+    # the occupancy isn't used for anything else
+    cmd.alter(
+        f"{AU} and not alt ''",
+        "q = 1 if alt == first[(segi, chain, resi)] else -1",
+        space={"first": first},
+    )
+    cmd.remove(f"{AU} and not alt '' and q < 0")
+
+
 def build_image(image):
     """Makes the IMG object out of the image's chain copies."""
     cmd.delete(IMG)
@@ -109,7 +134,7 @@ def main():
         )
     # what the CLI's coordinate files don't have: water, hydrogens, alternate locations other than the first
     cmd.remove(f"{AU} and (solvent or hydro)")
-    cmd.remove(f"{AU} and not alt ''+A")
+    keep_first_altloc()
 
     for image in spec["images"]:
         render(image, spec["outDir"])

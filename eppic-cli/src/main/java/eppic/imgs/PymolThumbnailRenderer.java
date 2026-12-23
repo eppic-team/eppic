@@ -1,13 +1,13 @@
 package eppic.imgs;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import eppic.commons.util.StreamGobbler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -26,6 +26,7 @@ public class PymolThumbnailRenderer {
 
     private static final String SCRIPT_RESOURCE = "/eppic/imgs/render_thumbnails.py";
     private static final String SPEC_ENV_VAR = "EPPIC_THUMBNAIL_SPEC";
+    private static final int LOG_TAIL_LINES = 5;
 
     private final File pymolExe;
     private final File script;
@@ -98,28 +99,41 @@ public class PymolThumbnailRenderer {
 
         ProcessBuilder pb = new ProcessBuilder(pymolExe.getAbsolutePath(), "-c", "-q", script.getAbsolutePath());
         pb.environment().put(SPEC_ENV_VAR, specFile.getAbsolutePath());
+        // to a file, so that PyMOL can't block on a full pipe and its error can be reported if it fails
+        File logFile = new File(outDir, spec.getEntryId() + ".pymol.log");
+        pb.redirectErrorStream(true);
+        pb.redirectOutput(logFile);
         long start = System.currentTimeMillis();
         Process process = pb.start();
-        // the output is logged, and consumed so that PyMOL can't block on a full pipe
-        StreamGobbler out = new StreamGobbler("stdout", process.getInputStream());
-        StreamGobbler err = new StreamGobbler("stderr", process.getErrorStream());
-        out.start();
-        err.start();
         if (!process.waitFor(timeoutMinutes, TimeUnit.MINUTES)) {
             process.destroyForcibly();
-            throw new IOException("PyMOL took more than " + timeoutMinutes + " minutes for " + spec.getEntryId() + ", killed");
+            throw new IOException("PyMOL took more than " + timeoutMinutes + " minutes for " + spec.getEntryId() + ", killed. " + getLogTail(logFile));
         }
         int exit = process.exitValue();
         if (exit != 0) {
-            throw new IOException("PyMOL exited with status " + exit + " for " + spec.getEntryId());
+            throw new IOException("PyMOL exited with status " + exit + " for " + spec.getEntryId() + ". " + getLogTail(logFile));
         }
         for (File f : pngFiles) {
             if (!f.exists()) {
-                throw new IOException("PyMOL did not write " + f);
+                throw new IOException("PyMOL did not write " + f + ". " + getLogTail(logFile));
             }
         }
         logger.info("Rendered {} thumbnails of {} with one PyMOL process in {} ms",
                 pngFiles.size(), spec.getEntryId(), System.currentTimeMillis() - start);
         return pngFiles;
+    }
+
+    /**
+     * The last lines of PyMOL's output, where the error is if it failed
+     */
+    private static String getLogTail(File logFile) {
+        try {
+            // decoded this way because it never fails, whatever PyMOL wrote
+            List<String> lines = new String(Files.readAllBytes(logFile.toPath()), StandardCharsets.UTF_8)
+                    .lines().filter(l -> !l.isBlank()).toList();
+            return "Last lines of its output: " + String.join(" | ", lines.subList(Math.max(0, lines.size() - LOG_TAIL_LINES), lines.size()));
+        } catch (IOException e) {
+            return "Its output could not be read: " + e.getMessage();
+        }
     }
 }
