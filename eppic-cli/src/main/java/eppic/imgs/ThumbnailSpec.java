@@ -3,6 +3,7 @@ package eppic.imgs;
 import eppic.EppicParams;
 import eppic.MolViewersHelper;
 import eppic.commons.util.NcsChainNames;
+import eppic.db.adaptors.NcsInterfaceShift;
 import eppic.model.db.AssemblyDB;
 import eppic.model.db.GraphEdgeDB;
 import eppic.model.db.GraphNodeDB;
@@ -12,6 +13,7 @@ import org.biojava.nbio.structure.xtal.CrystalCell;
 import org.biojava.nbio.structure.xtal.SpaceGroup;
 
 import javax.vecmath.Matrix4d;
+import javax.vecmath.Vector3d;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -47,9 +49,17 @@ import java.util.Set;
 public class ThumbnailSpec {
 
     /**
-     * Bump to re-render every entry, e.g. after a change of style in render_thumbnails.py
+     * Part of the fingerprint: bump, together with {@link #SPEC_VERSION}, to re-render every entry, e.g. after a
+     * change of style in render_thumbnails.py
      */
     public static final int RENDER_VERSION = 1;
+
+    /**
+     * Bump to have every entry checked again, but only re-render the ones with a different fingerprint, e.g. after a
+     * fix here that changes the operators of some entries. It is the version kept in the render records.
+     * 2: positions of the interfaces of NCS entries
+     */
+    public static final int SPEC_VERSION = 2;
 
     public static final String INTERFACE_TYPE = "interface";
     public static final String ASSEMBLY_TYPE = "assembly";
@@ -203,6 +213,13 @@ public class ThumbnailSpec {
                 op2 = new Matrix4d(ncsOp2);
             } else {
                 op2.mul(ncsOp2);
+            }
+            // the operators from the unit cell assembly can have the 2 chains in different cells
+            Vector3d shift = NcsInterfaceShift.getShift(interf, unitCellAssembly, cell);
+            if (shift != null) {
+                op2.m03 += shift.x;
+                op2.m13 += shift.y;
+                op2.m23 += shift.z;
             }
         }
 

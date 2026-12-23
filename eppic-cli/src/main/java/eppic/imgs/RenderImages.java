@@ -190,11 +190,11 @@ public class RenderImages implements Callable<Integer> {
         String fingerprint = spec.getFingerprint(entry.releaseDate());
 
         ImageRenderDB record = store.getRecord(entryId);
-        if (!force && record != null && fingerprint.equals(record.getFingerprint())
-                && record.getRenderVersion() == ThumbnailSpec.RENDER_VERSION) {
+        if (!force && record != null && fingerprint.equals(record.getFingerprint())) {
             // same images as the ones uploaded: only the record needs to know it's up to date
             if (uploader != null) {
                 record.setSourceKey(entry.sourceKey());
+                record.setRenderVersion(ThumbnailSpec.SPEC_VERSION);
                 store.saveRecord(record);
             }
             logger.info("Thumbnails of {} unchanged, skipping", entryId);
@@ -228,7 +228,7 @@ public class RenderImages implements Callable<Integer> {
         newRecord.setEntryId(entryId);
         newRecord.setSourceKey(entry.sourceKey());
         newRecord.setFingerprint(fingerprint);
-        newRecord.setRenderVersion(ThumbnailSpec.RENDER_VERSION);
+        newRecord.setRenderVersion(ThumbnailSpec.SPEC_VERSION);
         newRecord.setNumImages(pngFiles.size());
         newRecord.setRenderedAt(new Date());
         store.saveRecord(newRecord);

@@ -136,6 +136,46 @@ public class TestThumbnailSpec {
         assertEquals("C5n_0", a1.copies().get(1).chain());
     }
 
+    private static GraphEdgeDB edge(int interfaceId, String node1, String node2, int a, int b, int c) {
+        GraphEdgeDB e = new GraphEdgeDB();
+        e.setInterfaceId(interfaceId);
+        e.setNode1Label(node1);
+        e.setNode2Label(node2);
+        e.setXtalTransA(a);
+        e.setXtalTransB(b);
+        e.setXtalTransC(c);
+        return e;
+    }
+
+    @Test
+    public void testNcsChainsInDifferentCells() {
+        // C5n is 10 A from C along x, but its node is one cell (50 A) further, to have it in the origin cell
+        AssemblyDB unitCell = assembly(0, false, true,
+                node("C_0", true, translation(0, 0, 0)),
+                node("C5n_0", true, translation(60, 0, 0)),
+                node("C5n_1", true, new double[]{-1, 0, 0, 90, 0, 1, 0, 30, 0, 0, -1, 0, 0, 0, 0, 1}));
+        unitCell.setGraphEdges(new ArrayList<>(List.of(
+                // the 2nd segment of an edge comes without the translation
+                edge(1, "C_0", "C5n_0", 0, 0, 0), edge(1, "C_0", "C5n_0", -1, 0, 0),
+                edge(2, "C_0", "C5n_1", -2, 0, 0),
+                // the same from both sides: only stored in the other direction
+                edge(3, "C5n_1", "C5n_0", 1, 0, 0))));
+        PdbInfoDB p = entry(true,
+                List.of(interf(1, "C", "C5n", "X,Y,Z", 0),
+                        interf(2, "C", "C5n", "-X,Y+1/2,-Z", 1),
+                        interf(3, "C5n", "C5n", "-X,Y+1/2,-Z", 1)),
+                List.of(unitCell));
+
+        List<ThumbnailSpec.Image> images = ThumbnailSpec.fromPdbInfo(p).getImages();
+        assertArrayEquals(translation(10, 0, 0), images.get(0).copies().get(1).matrix(), DELTA);
+        assertArrayEquals(new double[]{-1, 0, 0, -10, 0, 1, 0, 30, 0, 0, -1, 0, 0, 0, 0, 1},
+                images.get(1).copies().get(1).matrix(), DELTA);
+        // both are one cell further along x than in the asymmetric unit
+        assertArrayEquals(new double[]{-1, 0, 0, 40, 0, 1, 0, 30, 0, 0, -1, 0, 0, 0, 0, 1},
+                images.get(2).copies().get(1).matrix(), DELTA);
+        assertArrayEquals(translation(60, 0, 0), images.get(2).copies().get(0).matrix(), DELTA);
+    }
+
     @Test
     public void testNcsNumericChains() {
         PdbInfoDB p = entry(true,

@@ -3,6 +3,7 @@ package eppic.rest.commons;
 import eppic.commons.sequence.AAAlphabet;
 import eppic.commons.util.FileTypeGuesser;
 import eppic.commons.util.NcsChainNames;
+import eppic.db.adaptors.NcsInterfaceShift;
 import eppic.model.db.AssemblyDB;
 import eppic.model.db.ChainClusterDB;
 import eppic.model.db.GraphNodeDB;
@@ -30,6 +31,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.vecmath.Matrix4d;
+import javax.vecmath.Vector3d;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -239,6 +241,20 @@ public class CoordFilesAdaptor {
         Calc.transform(c2, tranform);
         for (Chain nonPolyChain : nonPolyChains2) {
             Calc.transform(nonPolyChain, tranform);
+        }
+
+        if (pdbInfoDB.isNcsOpsPresent()) {
+            // the operators from the unit cell assembly can have the 2 chains in different cells
+            Vector3d shift = NcsInterfaceShift.getShift(interfaceDB, pdbInfoDB.getAssemblyById(0), cell);
+            if (shift != null) {
+                Matrix4d shiftOp = new Matrix4d();
+                shiftOp.setIdentity();
+                shiftOp.setTranslation(shift);
+                Calc.transform(c2, shiftOp);
+                for (Chain nonPolyChain : nonPolyChains2) {
+                    Calc.transform(nonPolyChain, shiftOp);
+                }
+            }
         }
 
         // 1: all atoms (poly and non-poly) of first chain

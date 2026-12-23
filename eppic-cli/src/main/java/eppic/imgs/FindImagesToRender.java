@@ -19,7 +19,7 @@ import java.util.concurrent.Callable;
 /**
  * Lists the entries whose thumbnails may need rendering by {@link RenderImages}: those with no
  * {@link ImageRenderDB} record, or whose record was made from a different computation (release date, eppic
- * version or build) or with a different {@link ThumbnailSpec#RENDER_VERSION}. RenderImages then only renders the
+ * version or build) or with a different {@link ThumbnailSpec#SPEC_VERSION}. RenderImages then only renders the
  * ones whose thumbnails actually changed (see {@link ThumbnailSpec#getFingerprint(String)}).
  * Also removes the records of entries that are not in the db anymore.
  * <p>
@@ -57,7 +57,7 @@ public class FindImagesToRender implements Callable<Integer> {
             ImageRenderDB record = records.get(id);
             return record == null
                     || !sourceKeys.get(id).equals(record.getSourceKey())
-                    || record.getRenderVersion() != ThumbnailSpec.RENDER_VERSION;
+                    || record.getRenderVersion() != ThumbnailSpec.SPEC_VERSION;
         }).toList();
         for (String id : toRender) {
             if (records.containsKey(id)) numChanged++;
